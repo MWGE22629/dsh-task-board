@@ -7,7 +7,8 @@
  *   POST /api/dsh-task-board   { type:'client-request', rpcId, method, payload:{method,payload} }
  *
  * The document holds only what cannot be derived: the pinned set, the draft
- * cards (with their unsent prompt), and the card -> session mapping. Session
+ * cards (with their unsent prompt and preset / model picks), the card ->
+ * session mapping, and the last picks a new draft starts from. Session
  * bodies stay in the Session log, never here.
  */
 import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -36,6 +37,7 @@ function normalize(input) {
       ? doc.partitions.filter((id) => typeof id === 'string')
       : [],
     laneRows: doc.laneRows === 2 || doc.laneRows === 3 ? doc.laneRows : 1,
+    draftDefaults: normalizeDraftDefaults(doc.draftDefaults),
     cards: cards
       .filter((card) => card !== null && typeof card === 'object' && typeof card.id === 'string')
       .map((card, index) => ({
@@ -46,6 +48,9 @@ function normalize(input) {
         workspaceId: typeof card.workspaceId === 'string' ? card.workspaceId : null,
         workspacePath: typeof card.workspacePath === 'string' ? card.workspacePath : '',
         draftPrompt: typeof card.draftPrompt === 'string' ? card.draftPrompt : '',
+        // A draft's preset / model picks; empty means the Host default.
+        draftPreset: typeof card.draftPreset === 'string' ? card.draftPreset.slice(0, 200) : '',
+        draftModel: normalizeModelSelection(card.draftModel),
         slot: Number.isInteger(card.slot) ? card.slot : index,
         createdAt: Number.isFinite(card.createdAt) ? card.createdAt : 0,
         // The classified Turn ending travels with the card so a restarted Host
@@ -53,6 +58,29 @@ function normalize(input) {
         outcome: normalizeOutcome(card.outcome),
         lastText: typeof card.lastText === 'string' ? card.lastText.slice(0, 400) : '',
       })),
+  }
+}
+
+/**
+ * One persisted model route, or null when the Host default routes the Session.
+ * Same shape as DSH's `ModelSelection`: provider, provider-owned model id, and
+ * an optional adapter-owned reasoning effort.
+ */
+function normalizeModelSelection(value) {
+  if (value === null || typeof value !== 'object') return null
+  if (typeof value.provider !== 'string' || typeof value.model !== 'string') return null
+  if (value.provider === '' || value.model === '') return null
+  const selection = { provider: value.provider.slice(0, 200), model: value.model.slice(0, 200) }
+  if (typeof value.reasoningEffort === 'string') selection.reasoningEffort = value.reasoningEffort.slice(0, 100)
+  return selection
+}
+
+/** The last preset / model picked in a draft; every new draft starts from it. */
+function normalizeDraftDefaults(value) {
+  const source = value !== null && typeof value === 'object' ? value : {}
+  return {
+    preset: typeof source.preset === 'string' ? source.preset.slice(0, 200) : '',
+    model: normalizeModelSelection(source.model),
   }
 }
 

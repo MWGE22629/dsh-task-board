@@ -108,6 +108,26 @@ window.__ModuleLoader__.load({
       valleyNow: '现在是梁文【谷】',
       valleyRemain: '还有 {h} 小时 {m} 分钟结束',
       peakValleyHint: '高峰时段：工作日北京时间 9:00-12:00 与 14:00-18:00，共 7 小时；其余时段（晚间、夜间及周末全天）维持半价',
+      // 新建任务浮窗顶栏的预设 / 模型选择（只在草稿态显示，第一次发送后隐藏）
+      setupPreset: '预设',
+      setupModel: '模型',
+      setupDefault: '默认',
+      setupDefaultMarked: '{name}（默认）',
+      setupPresetHint: '这个任务使用的 Agent 预设；第一次发送后固定。之后新建的任务沿用此选择',
+      setupModelHint: '这个任务使用的模型。之后新建的任务沿用此选择',
+      setupLoading: '加载中…',
+      setupLoadFailed: '列表加载失败',
+      setupLoadFailedNamed: '{name}（加载失败）',
+      setupMissing: '（不在列表中）',
+      setupPresetRejected: '所选预设没有生效：{message}',
+      setupModelRejected: '所选模型没有生效：{message}',
+      setupRemoteUnavailable: '远程服务不可用，无法应用所选的预设或模型',
+      // 与 DSH 自带预设选择器相同的内置名称
+      'preset.standard': '标准模式',
+      'preset.ptc': 'PTC 模式',
+      'preset.minimal': '极简模式',
+      'preset.cordis': '创造模式',
+      'provider.account': 'DeepSeek 账号',
     }
 
     const EN = {
@@ -179,6 +199,26 @@ window.__ModuleLoader__.load({
       valleyNow: 'Now DeepSeek [valley]',
       valleyRemain: '{h}h {m}m left',
       peakValleyHint: 'Peak: weekdays 9:00-12:00 and 14:00-18:00 Beijing time, 7 hours total; everything else — evenings, nights and weekends — keeps the half price',
+      // Preset / model picks in a draft window's header (draft state only; hidden after the first send)
+      setupPreset: 'Preset',
+      setupModel: 'Model',
+      setupDefault: 'Default',
+      setupDefaultMarked: '{name} (default)',
+      setupPresetHint: 'Agent preset for this task; fixed once the first message is sent. New tasks start from this choice',
+      setupModelHint: 'Model for this task. New tasks start from this choice',
+      setupLoading: 'Loading…',
+      setupLoadFailed: 'The list failed to load',
+      setupLoadFailedNamed: '{name} (failed to load)',
+      setupMissing: ' (not listed)',
+      setupPresetRejected: 'The selected preset was not applied: {message}',
+      setupModelRejected: 'The selected model was not applied: {message}',
+      setupRemoteUnavailable: 'Remote service unavailable; the chosen preset or model cannot be applied',
+      // Same built-in names as DSH's own preset picker
+      'preset.standard': 'Standard mode',
+      'preset.ptc': 'PTC mode',
+      'preset.minimal': 'Minimal mode',
+      'preset.cordis': 'Creator mode',
+      'provider.account': 'DeepSeek Account',
     }
 
     const local = (key) => ZH[key] ?? key
@@ -317,6 +357,17 @@ window.__ModuleLoader__.load({
 .tbwin-ws{margin-left:auto;font-size:11px;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:38%}
 .tbwin-collapse{position:relative;z-index:50;flex:none;width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:none;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font-size:16px;line-height:1;cursor:pointer;padding:0}
 .tbwin-collapse:hover{background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary)}
+/* Draft header picks. The title never gives way; the path folds before the picks clip. */
+.tbwin-head.has-setup .tbwin-title{flex-shrink:0}
+.tbwin-head.has-setup .tbwin-ws{flex-shrink:3}
+.tbwin-setup{position:relative;z-index:50;display:flex;align-items:center;gap:8px;flex:0 1 auto;min-width:0;cursor:default;touch-action:manipulation}
+.tbwin-setup-item{display:flex;align-items:center;gap:4px;flex:0 1 auto;min-width:0}
+.tbwin-setup-label{flex:none;font-size:11px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.tbwin-setup-select{flex:0 1 auto;min-width:64px;max-width:180px;height:22px;padding:0 2px;border:1px solid var(--dsw-alias-border-l1);border-radius:6px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:11px;line-height:20px;cursor:pointer;outline:none}
+.tbwin-setup-select:hover:not(:disabled){border-color:var(--dsw-alias-border-l2)}
+.tbwin-setup-select:focus-visible{border-color:var(--dsw-alias-brand-primary)}
+.tbwin-setup-select:disabled{opacity:.6;cursor:default}
+.tbwin-setup-select.is-missing{color:var(--dsw-alias-state-warn-primary)}
 .tbwin-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .tb-draft{display:flex;flex-direction:column;flex:1;min-height:0;padding:12px;gap:8px}
 .tb-draft-input{flex:1;min-height:0;resize:none;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;padding:10px 12px;outline:none}
@@ -332,10 +383,14 @@ window.__ModuleLoader__.load({
     const newRequestId = () =>
       (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`)
 
+    /** The last preset/model picked in a draft; every new draft starts from it. */
+    const EMPTY_DRAFT_DEFAULTS = Object.freeze({ preset: '', model: null })
+
     const EMPTY = Object.freeze({
       cards: [], pinned: [], partitions: [], windows: [], sending: [], continuing: [], sendError: {},
       digests: {}, laneRows: 1, dragLane: null, dropActive: false,
       zTop: 20, ready: false, storageError: null,
+      draftDefaults: EMPTY_DRAFT_DEFAULTS,
     })
 
     /**
@@ -379,11 +434,13 @@ window.__ModuleLoader__.load({
     /** The persisted board facts. Windows and timers are runtime-only. */
     function persistedOf(state) {
       const pinned = [...state.pinned]
+      const defaults = draftDefaultsOf(state)
       return {
         version: 1,
         pinned,
         partitions: [...state.partitions],
         laneRows: state.laneRows,
+        draftDefaults: { preset: defaults.preset, model: defaults.model },
         cards: state.cards
           .slice()
           .sort((a, b) => a.slot - b.slot)
@@ -395,6 +452,8 @@ window.__ModuleLoader__.load({
             workspaceId: card.workspaceId,
             workspacePath: card.workspacePath,
             draftPrompt: card.draftPrompt,
+            draftPreset: typeof card.draftPreset === 'string' ? card.draftPreset : '',
+            draftModel: normalizeModelSelection(card.draftModel),
             slot: card.slot,
             createdAt: card.createdAt,
             outcome: card.outcome ?? null,
@@ -403,9 +462,40 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * A model route as the board stores it — `{ provider, model, reasoningEffort? }`,
+     * the same shape as DSH's `ModelSelection` — or null when the Host default
+     * routes the Session.
+     */
+    function normalizeModelSelection(value) {
+      if (value === null || typeof value !== 'object') return null
+      if (typeof value.provider !== 'string' || typeof value.model !== 'string') return null
+      if (value.provider === '' || value.model === '') return null
+      const selection = { provider: value.provider.slice(0, 200), model: value.model.slice(0, 200) }
+      if (typeof value.reasoningEffort === 'string') selection.reasoningEffort = value.reasoningEffort.slice(0, 100)
+      return selection
+    }
+
+    function normalizeDraftDefaults(value) {
+      const source = value !== null && typeof value === 'object' ? value : {}
+      return {
+        preset: typeof source.preset === 'string' ? source.preset.slice(0, 200) : '',
+        model: normalizeModelSelection(source.model),
+      }
+    }
+
+    /** A board state's remembered draft picks; states from before this field existed have none. */
+    const draftDefaultsOf = (state) => state?.draftDefaults ?? EMPTY_DRAFT_DEFAULTS
+
+    /** Option value of a model route in the draft header's select; '' for no route. */
+    const modelKey = (selection) => (selection === null || selection === undefined
+      ? ''
+      : `${selection.provider}/${selection.model}`)
+
     function hydrate(doc) {
       const cards = Array.isArray(doc?.cards) ? doc.cards : []
       return {
+        draftDefaults: normalizeDraftDefaults(doc?.draftDefaults),
         cards: cards.map((card, index) => {
           const stored = typeof card.state === 'string' ? card.state : 'draft'
           const outcome = card.outcome !== null && typeof card.outcome === 'object'
@@ -422,6 +512,8 @@ window.__ModuleLoader__.load({
             workspaceId: typeof card.workspaceId === 'string' ? card.workspaceId : null,
             workspacePath: typeof card.workspacePath === 'string' ? card.workspacePath : '',
             draftPrompt: typeof card.draftPrompt === 'string' ? card.draftPrompt : '',
+            draftPreset: typeof card.draftPreset === 'string' ? card.draftPreset : '',
+            draftModel: normalizeModelSelection(card.draftModel),
             slot: Number.isInteger(card.slot) ? card.slot : index,
             createdAt: Number.isFinite(card.createdAt) ? card.createdAt : Date.now(),
             outcome,
@@ -1775,6 +1867,402 @@ window.__ModuleLoader__.load({
      * a chip whose activation is the Host opener. Nothing about the click needs to
      * be raced: the shipped handler is simply not installed any more.
      */
+    // ------------------------------------------------ draft setup (preset + model)
+
+    /** How long a loaded roster/catalog stays fresh for a newly mounted draft header. */
+    const SETUP_TTL_MS = 60_000
+
+    /** Shipped presets whose names the dictionaries carry; a declaration that publishes a name owns its copy. */
+    const BUILT_IN_PRESET_IDS = ['standard', 'ptc', 'minimal', 'cordis']
+    /** Shipped presets the Coding Tools preference gates, as DSH's new-session chip gates them. */
+    const CODING_TOOLS_PRESET_IDS = ['ptc', 'minimal']
+
+    const presetName = (row, t) => row.name
+      ?? (BUILT_IN_PRESET_IDS.includes(row.id) ? t(`preset.${row.id}`) : row.id)
+    const requiresCodingTools = (row) => row.name === undefined && CODING_TOOLS_PRESET_IDS.includes(row.id)
+    const errorText = (error) => (error instanceof Error ? error.message : String(error))
+
+    /**
+     * The Agent-preset roster through the Remote face. Agent presets are optional:
+     * a deployment without that service composes every Session itself, which the
+     * gateway reports as an unavailable invocation — an empty roster, not a failure.
+     */
+    async function readPresetRoster(remote) {
+      if (typeof remote?.agentPresets?.list !== 'function') return { presets: [], error: null }
+      try {
+        const result = await remote.agentPresets.list()
+        if (!result.ok) {
+          return result.error?.code === 'gateway/invocation-unavailable'
+            ? { presets: [], error: null }
+            : { presets: [], error: result.error?.message ?? local('setupLoadFailed') }
+        }
+        const rows = Array.isArray(result.value?.presets) ? result.value.presets : []
+        return {
+          presets: rows
+            .filter((row) => row !== null && typeof row === 'object' && typeof row.id === 'string')
+            .map((row) => ({
+              id: row.id,
+              name: typeof row.name === 'string' ? row.name : undefined,
+              description: typeof row.description === 'string' ? row.description : undefined,
+              broken: typeof row.broken === 'string' ? row.broken : undefined,
+              isDefault: row.isDefault === true,
+            })),
+          error: null,
+        }
+      } catch (error) {
+        return { presets: [], error: errorText(error) }
+      }
+    }
+
+    /**
+     * The shared model catalog through the Remote face — the directory the
+     * composer's model menu lists, so a draft offers exactly what a Session in
+     * this deployment could switch to.
+     */
+    async function readModelCatalog(remote) {
+      const empty = { groups: [], failures: [], defaultModel: null, error: null }
+      if (typeof remote?.session?.modelCatalog !== 'function') return empty
+      try {
+        const result = await remote.session.modelCatalog()
+        if (!result.ok) {
+          return { ...empty, error: result.error?.message ?? local('setupLoadFailed') }
+        }
+        const groups = (Array.isArray(result.value?.groups) ? result.value.groups : [])
+          .filter((group) => group !== null && typeof group === 'object' && typeof group.id === 'string')
+          .map((group) => ({
+            id: group.id,
+            name: typeof group.name === 'string' && group.name !== '' ? group.name : group.id,
+            models: (Array.isArray(group.models) ? group.models : [])
+              .filter((model) => model !== null && typeof model === 'object' && typeof model.id === 'string')
+              .map((model) => ({
+                id: model.id,
+                name: typeof model.name === 'string' && model.name !== '' ? model.name : model.id,
+                defaultEffort: typeof model.reasoning?.defaultEffort === 'string'
+                  ? model.reasoning.defaultEffort
+                  : undefined,
+              })),
+          }))
+          .filter((group) => group.models.length > 0)
+        // Providers whose catalog failed to load, listed unselectable as in the composer menu.
+        const failures = (Array.isArray(result.value?.failures) ? result.value.failures : [])
+          .filter((failure) => failure !== null && typeof failure === 'object' && typeof failure.id === 'string')
+          .map((failure) => ({
+            id: failure.id,
+            name: typeof failure.name === 'string' && failure.name !== '' ? failure.name : failure.id,
+          }))
+        return {
+          groups,
+          failures,
+          defaultModel: normalizeModelSelection(result.value?.default),
+          error: null,
+        }
+      } catch (error) {
+        return { ...empty, error: errorText(error) }
+      }
+    }
+
+    /**
+     * The choices a draft header offers — the Agent-preset roster and the shared
+     * model catalog — read once per page session and shared by every open draft
+     * window.
+     *
+     * Both are plain Remote reads, so a header mounts on whatever is already
+     * loaded instead of blocking on a reply. The lists can move while the page
+     * stays open (a settings edit, a sign-in), so a header that mounts on a
+     * stale copy refreshes it in the background.
+     *
+     * The Remote faces are handed over by `attach` rather than read off the
+     * plugin's own context: `remote.agentPresets` and `remote.session` are
+     * nested cordis services, and a fiber may only read a service it injected.
+     */
+    function createSetupCatalog(ctx) {
+      const listeners = new Set()
+      let remote = null
+      let snapshot = {
+        status: 'idle', presets: [], groups: [], failures: [], defaultModel: null,
+        presetError: null, modelError: null, loadedAt: 0,
+      }
+      let inflight = null
+      const publish = (patch) => {
+        snapshot = { ...snapshot, ...patch }
+        for (const listener of [...listeners]) listener()
+      }
+      /** A list that is empty only because its read failed asks to be read again. */
+      const failed = () => snapshot.status === 'ready'
+        && ((snapshot.presets.length === 0 && snapshot.presetError !== null)
+          || (snapshot.groups.length === 0 && snapshot.failures.length === 0 && snapshot.modelError !== null))
+      const read = async () => {
+        const faces = remote
+        // Detached between the request and this run; the next attach retries.
+        if (faces === null) return
+        const [roster, catalog] = await Promise.all([readPresetRoster(faces), readModelCatalog(faces)])
+        publish({
+          status: 'ready',
+          loadedAt: Date.now(),
+          // A refused or failed read keeps whatever the last good read showed.
+          presets: roster.error === null ? roster.presets : snapshot.presets,
+          presetError: roster.error,
+          groups: catalog.error === null ? catalog.groups : snapshot.groups,
+          failures: catalog.error === null ? catalog.failures : snapshot.failures,
+          defaultModel: catalog.error === null ? catalog.defaultModel : snapshot.defaultModel,
+          modelError: catalog.error,
+        })
+      }
+      const ensure = () => {
+        if (inflight !== null) return
+        // Before the Remote faces are attached there is nothing to read; `attach` runs the first read.
+        if (remote === null) return
+        // A failed list is retried on sight rather than after the TTL.
+        if (snapshot.status === 'ready' && !failed() && Date.now() - snapshot.loadedAt < SETUP_TTL_MS) return
+        if (snapshot.status !== 'ready') publish({ status: 'loading' })
+        inflight = read()
+          .catch((error) => publish({ status: 'ready', presetError: errorText(error), modelError: errorText(error) }))
+          .finally(() => { inflight = null })
+      }
+      const knowsModel = (selection) => snapshot.groups
+        .some((group) => group.id === selection.provider && group.models.some((model) => model.id === selection.model))
+      return {
+        getSnapshot: () => snapshot,
+        subscribe(listener) {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+        /** Take the Remote faces from a scope that declared the two namespaces; the first read follows. */
+        attach(faces) {
+          remote = faces
+          ensure()
+        },
+        /** The scope went away; nothing may be read or submitted until the next attach. */
+        detach() {
+          remote = null
+        },
+        /** The attached Remote faces, or null while none are. */
+        remote: () => remote,
+        /** Read once attached, again on sight once the copy is older than the TTL or a list sits failed. */
+        ensure,
+        /**
+         * The remembered picks as a new draft should start from them. A choice
+         * the loaded lists no longer know — or a preset Coding Tools currently
+         * hides — falls back to the Host default: the Host refuses it at the
+         * send, so inheriting it would only hand every new card a failure.
+         * A list that never loaded knows nothing, so it judges nothing.
+         */
+        remembered(defaults) {
+          if (snapshot.status !== 'ready' || failed()) return defaults
+          const gated = this.codingToolsOff()
+          const presetLive = defaults.preset === '' || snapshot.presets.some((row) => row.id === defaults.preset
+            && row.broken === undefined && !(gated && requiresCodingTools(row)))
+          const modelLive = defaults.model === null || knowsModel(defaults.model)
+          return {
+            preset: presetLive ? defaults.preset : '',
+            model: modelLive ? defaults.model : null,
+          }
+        },
+        /** The advertised default reasoning effort of a route the catalog knows. */
+        defaultEffortOf(selection) {
+          const group = snapshot.groups.find((item) => item.id === selection?.provider)
+          return group?.models.find((model) => model.id === selection.model)?.defaultEffort
+        },
+        /** True while Coding Tools are turned off in General settings. */
+        codingToolsOff() {
+          try {
+            return ctx.get('configForms')?.get?.('ui-settings')?.getSnapshot?.()?.value?.enabled === false
+          } catch {
+            return false
+          }
+        },
+      }
+    }
+
+    /** Keys a native select owns: stepping, opening, dismissing, leaving, modifiers. */
+    const SELECT_KEYS = new Set([
+      'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', ' ', 'Escape', 'Tab',
+      'Home', 'End', 'PageUp', 'PageDown', 'Shift', 'Control', 'Alt', 'Meta', 'CapsLock',
+    ])
+
+    /**
+     * Chromium 133+ exposes a `<select>`'s popup state, so an open list can keep
+     * its own type-ahead. Older engines run that popup outside the page, where
+     * a key only reaches the element once the list is closed again.
+     */
+    const SELECT_OPEN_QUERY = typeof CSS !== 'undefined' && typeof CSS.supports === 'function'
+      && CSS.supports('selector(:open)')
+
+    /**
+     * The two picks beside a draft's title: which Agent preset composes the
+     * Session its first message creates, and which model answers it. They exist
+     * only while the card is a draft — once the Session exists the header shows
+     * its title, and the embedded composer owns any later switch.
+     *
+     * Both are native selects: the header is a drag strip, and a menu of DSH's
+     * own would have to fight it for the pointer. A pick lands on the card and
+     * becomes the default for the next new card. Focus then returns to the
+     * draft, because a select that keeps focus turns typed letters into
+     * type-ahead selection.
+     */
+    function DraftSetup({ card, catalog, actions, t, disabled, refocus, onPointerDown }) {
+      const state = React.useSyncExternalStore(catalog.subscribe, catalog.getSnapshot)
+      const lastKey = React.useRef(null)
+      React.useEffect(() => { catalog.ensure() }, [catalog])
+
+      const codingToolsOff = catalog.codingToolsOff()
+      const ready = state.status === 'ready'
+      const providerLabel = (id, name) => (id === 'deepseek-account' ? t('provider.account') : name)
+      /**
+       * What a list that is still empty says about itself: loading, or why it
+       * failed. Before the Remote faces are attached it says nothing — a
+       * deployment without them hides the picks instead of parking on a spinner.
+       */
+      const noteOf = (error) => {
+        if (catalog.remote() === null) return null
+        return ready ? (error !== null ? t('setupLoadFailed') : null) : t('setupLoading')
+      }
+      // One change: apply it, then hand focus back — unless ↑/↓ are stepping
+      // through a closed list (each press lands a change within milliseconds),
+      // in which case the reader is still choosing.
+      const pick = (apply) => (event) => {
+        const last = lastKey.current
+        lastKey.current = null
+        apply(event.target.value)
+        const stepping = last !== null && (last.key === 'ArrowUp' || last.key === 'ArrowDown')
+          && performance.now() - last.at < 400
+        if (!stepping) refocus()
+      }
+      const rememberKey = (event) => { lastKey.current = { key: event.key, at: performance.now() } }
+      /**
+       * The list's own keys pass through. Any other key is the reader typing
+       * the task: a focused select would turn those letters into type-ahead
+       * selection — a silent pick that then becomes every later card's default —
+       * so the key is swallowed and the draft takes over, carrying one printable
+       * letter with it.
+       */
+      const onPickKey = (event) => {
+        rememberKey(event)
+        if (SELECT_KEYS.has(event.key) || /^F\d{1,2}$/.test(event.key)) return
+        if (SELECT_OPEN_QUERY && event.currentTarget.matches(':open')) return
+        const letter = event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey
+          ? event.key
+          : null
+        event.preventDefault()
+        refocus(letter)
+      }
+      /** A failed list is read again when its box is opened. */
+      const retry = (failed) => (failed ? () => catalog.ensure() : undefined)
+
+      // "No pick" shows as the deployment default, so the list needs no separate
+      // default entry while that preset can be named — the shape DSH's own
+      // new-session menu has.
+      const presets = state.presets.filter((row) => row.broken === undefined
+        && !(codingToolsOff && requiresCodingTools(row)))
+      const defaultPreset = presets.find((row) => row.isDefault)
+      const pickedPreset = typeof card.draftPreset === 'string' ? card.draftPreset : ''
+      const presetKnown = presets.some((row) => row.id === pickedPreset)
+      const presetMissing = ready && pickedPreset !== '' && !presetKnown
+      const presetFailed = ready && presets.length === 0 && state.presetError !== null
+      const presetNote = presets.length === 0 ? noteOf(state.presetError) : null
+      const presetOptions = []
+      if (presets.length === 0) {
+        // The status row only stands in for the display; once a stored pick is
+        // shown instead, picking the status must not wipe that pick.
+        if (presetNote !== null) {
+          presetOptions.push(h('option', { key: 'note', value: '', disabled: pickedPreset !== '' }, presetNote))
+        }
+      } else {
+        if (defaultPreset === undefined) presetOptions.push(h('option', { key: 'default', value: '' }, t('setupDefault')))
+        for (const row of presets) {
+          const name = presetName(row, t)
+          presetOptions.push(h('option', { key: row.id, value: row.id, title: row.description },
+            row.isDefault ? t('setupDefaultMarked', { name }) : name))
+        }
+      }
+      // A stored pick the loaded list does not know stays selectable, flagged once the list is in.
+      if (pickedPreset !== '' && !presetKnown) {
+        presetOptions.push(h('option', { key: 'missing', value: pickedPreset },
+          `${pickedPreset}${presetMissing ? t('setupMissing') : ''}`))
+      }
+      const presetSelect = presetOptions.length === 0 && pickedPreset === '' ? null : h('select', {
+        className: `tbwin-setup-select${presetMissing || presetFailed ? ' is-missing' : ''}`,
+        value: pickedPreset === '' && defaultPreset !== undefined ? defaultPreset.id : pickedPreset,
+        disabled,
+        title: state.presetError ?? t('setupPresetHint'),
+        'aria-label': t('setupPreset'),
+        onChange: pick((value) => actions.setDraftSetup(card.id, { preset: value })),
+        onKeyDown: onPickKey,
+        onPointerDown: retry(presetFailed),
+      }, presetOptions)
+
+      // Routes are resolved by lookup, never by parsing the option value: model
+      // ids may themselves contain a slash.
+      const routes = new Map()
+      for (const group of state.groups) {
+        for (const model of group.models) {
+          const selection = { provider: group.id, model: model.id }
+          routes.set(modelKey(selection), { ...selection, name: model.name })
+        }
+      }
+      const defaultKey = state.defaultModel !== null && routes.has(modelKey(state.defaultModel))
+        ? modelKey(state.defaultModel)
+        : ''
+      const pickedModel = normalizeModelSelection(card.draftModel)
+      const pickedKey = modelKey(pickedModel)
+      const modelKnown = pickedModel !== null && routes.has(pickedKey)
+      const modelMissing = ready && pickedModel !== null && !modelKnown
+      const hasModels = state.groups.length > 0 || state.failures.length > 0
+      const modelFailed = ready && !hasModels && state.modelError !== null
+      const modelNote = hasModels ? null : noteOf(state.modelError)
+      const modelOptions = []
+      if (!hasModels) {
+        if (modelNote !== null) {
+          modelOptions.push(h('option', { key: 'note', value: '', disabled: pickedModel !== null }, modelNote))
+        }
+      } else {
+        if (defaultKey === '') modelOptions.push(h('option', { key: 'default', value: '' }, t('setupDefault')))
+        for (const group of state.groups) {
+          modelOptions.push(h('optgroup', { key: group.id, label: providerLabel(group.id, group.name) },
+            group.models.map((model) => {
+              const key = modelKey({ provider: group.id, model: model.id })
+              return h('option', { key: model.id, value: key },
+                key === defaultKey ? t('setupDefaultMarked', { name: model.name }) : model.name)
+            })))
+        }
+        for (const failure of state.failures) {
+          modelOptions.push(h('option', { key: `failure/${failure.id}`, disabled: true },
+            t('setupLoadFailedNamed', { name: providerLabel(failure.id, failure.name) })))
+        }
+      }
+      if (pickedModel !== null && !modelKnown) {
+        modelOptions.push(h('option', { key: 'missing', value: pickedKey },
+          `${pickedKey}${modelMissing ? t('setupMissing') : ''}`))
+      }
+      const modelSelect = modelOptions.length === 0 && pickedModel === null ? null : h('select', {
+        className: `tbwin-setup-select${modelMissing || modelFailed ? ' is-missing' : ''}`,
+        value: pickedModel === null ? defaultKey : pickedKey,
+        disabled,
+        // A refusal names its reason where the reader can read it in full.
+        title: state.modelError ?? t('setupModelHint'),
+        'aria-label': t('setupModel'),
+        onChange: pick((value) => {
+          const route = routes.get(value)
+          actions.setDraftSetup(card.id, {
+            // The flagged row of a stored route the catalog no longer lists
+            // re-resolves from the card, so it stays visible until it is replaced.
+            model: value === '' ? null : route === undefined ? pickedModel : { provider: route.provider, model: route.model },
+          })
+        }),
+        onKeyDown: onPickKey,
+        onPointerDown: retry(modelFailed),
+      }, modelOptions)
+
+      if (presetSelect === null && modelSelect === null) return null
+      return h('div', { className: 'tbwin-setup', onPointerDown },
+        presetSelect === null ? null : h('label', { className: 'tbwin-setup-item' },
+          h('span', { className: 'tbwin-setup-label' }, t('setupPreset')),
+          presetSelect),
+        modelSelect === null ? null : h('label', { className: 'tbwin-setup-item' },
+          h('span', { className: 'tbwin-setup-label' }, t('setupModel')),
+          modelSelect))
+    }
+
     /**
      * One floating window; the header is the drag region.
      *
@@ -1783,10 +2271,12 @@ window.__ModuleLoader__.load({
      * as the pointer leaves the header. The drag instead binds window-level
      * listeners for its own duration, which stays responsive anywhere on screen.
      */
-    function TaskWindow({ win, card, summary, t, actions, children }) {
+    function TaskWindow({ win, card, summary, t, actions, catalog, busy, children }) {
       const frame = React.useRef(null)
       const live = card === undefined ? undefined : summaryTitle(summary)
       const title = live ?? (card === undefined || card.title === '' ? t('untitled') : card.title)
+      // The setup picks exist only before the first message creates the Session.
+      const draft = win.sessionId === null && card !== undefined && catalog !== undefined
 
 
       /**
@@ -1850,7 +2340,7 @@ window.__ModuleLoader__.load({
 
       const handleDown = (event) => {
         if (event.button !== 0) return
-        if (event.target.closest('.tbwin-collapse') !== null) return
+        if (event.target.closest('.tbwin-collapse, .tbwin-setup') !== null) return
         const element = frame.current
         if (element === null) return
         event.preventDefault()
@@ -1938,10 +2428,33 @@ window.__ModuleLoader__.load({
         'data-card': win.cardId,
       },
       h('header', {
-        className: 'tbwin-head',
+        className: draft ? 'tbwin-head has-setup' : 'tbwin-head',
         onPointerDown: handleDown,
       },
       h('span', { className: 'tbwin-title', title }, title),
+      draft ? h(DraftSetup, {
+        card,
+        catalog,
+        actions,
+        t,
+        disabled: busy,
+        // The picks swallow their own pointer down (the header would otherwise
+        // start a drag), so the window is raised here instead.
+        onPointerDown: (event) => {
+          event.stopPropagation()
+          actions.focusWindow(win.cardId)
+        },
+        refocus: (letter) => {
+          const area = frame.current?.querySelector('.tb-draft-input')
+          if (area === null || area === undefined) return
+          area.focus()
+          // A letter that woke the draft is typed into it through the editing
+          // command, so React's onChange sees it exactly like a keystroke.
+          if (typeof letter === 'string' && letter !== '') {
+            try { document.execCommand('insertText', false, letter) } catch { /* dropped; the focus is what matters */ }
+          }
+        },
+      }) : null,
       card?.workspacePath ? h('span', { className: 'tbwin-ws', title: card.workspacePath }, card.workspacePath) : null,
       h('button', {
         type: 'button',
@@ -2123,6 +2636,8 @@ window.__ModuleLoader__.load({
             summary,
             t,
             actions,
+            catalog: runtime.setupCatalog,
+            busy: state.sending.includes(win.cardId),
           }, body)
         }))
     }
@@ -2152,7 +2667,21 @@ window.__ModuleLoader__.load({
           activeCardId: null,
           /** True while the header search popover owns Escape. */
           searchOpen: false,
+          /** Preset roster + model catalog behind a draft header's picks. */
+          setupCatalog: createSetupCatalog(ctx),
         }
+
+        /**
+         * Reach `remote.agentPresets` and `remote.session` from a scope that
+         * declared them. Both are nested cordis services, which a fiber may
+         * only read when it injected them; the board itself stays independent
+         * of either namespace, and the picks simply stay hidden without them.
+         */
+        const attachSetupRemote = (scope) => {
+          runtime.setupCatalog.attach(scope.remote)
+          scope.effect(() => () => runtime.setupCatalog.detach(), 'dsh-task-board: setup remote faces')
+        }
+        ctx.inject(['remote', 'remote.agentPresets', 'remote.session'], attachSetupRemote)
         let saveTimer = null
         let disposed = false
         let pollBusy = false
@@ -2188,6 +2717,10 @@ window.__ModuleLoader__.load({
             ready: false,
             storageError: null,
           })
+        // A board carried over from before draft picks existed remembers no choice.
+        if (board.getSnapshot().draftDefaults === undefined) {
+          board.patch({ draftDefaults: { ...EMPTY_DRAFT_DEFAULTS } })
+        }
 
         // --- persistence ------------------------------------------------
 
@@ -2215,6 +2748,44 @@ window.__ModuleLoader__.load({
           saveTimer = setTimeout(writeNow, 300)
         }
 
+        /** Translate through the registered dictionaries: actions render no slot, so they hold no `t`. */
+        const say = (key, params) => ctx.locale.bind(NS)(key, params)
+
+        /** A Host refusal of the chosen preset, in the board's own words; undefined for any other failure. */
+        const presetRefusal = (error) => {
+          const refusal = error?.rpcError
+          return typeof refusal?.code === 'string' && refusal.code.startsWith('agent-preset/')
+            ? say('setupPresetRejected', { message: `${refusal.code}: ${refusal.message ?? ''}` })
+            : undefined
+        }
+
+        /**
+         * Route a freshly created Session to the draft's chosen model, before its
+         * first prompt assembles. DSH has no create-time model choice, so this is
+         * the same `session.selectModel` the composer submits; the effort is the
+         * model's advertised default unless the card names one.
+         */
+        const applyModelChoice = async (card, sessionId) => {
+          const picked = normalizeModelSelection(card.draftModel)
+          if (picked === null) return
+          const session = runtime.setupCatalog.remote()?.session
+          if (typeof session?.selectModel !== 'function') throw new Error(say('setupRemoteUnavailable'))
+          const reasoningEffort = picked.reasoningEffort ?? runtime.setupCatalog.defaultEffortOf(picked)
+          const result = await session.selectModel({
+            sessionId,
+            provider: picked.provider,
+            model: picked.model,
+            ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+          })
+          if (!result.ok) {
+            throw Object.assign(
+              new Error(say('setupModelRejected', { message: result.error?.message ?? 'selectModel rejected' })),
+              // The send's failure path reads the code back to forget the pick.
+              { code: result.error?.code },
+            )
+          }
+        }
+
         // --- actions ----------------------------------------------------
 
         const actions = {
@@ -2226,6 +2797,9 @@ window.__ModuleLoader__.load({
               : (context?.workspaces?.items ?? []).find((item) => item.workspaceId === workspaceId)
             if (workspaceId !== undefined && workspace === undefined) return
             const slot = current.cards.reduce((max, card) => Math.max(max, card.slot), -1) + 1
+            // A new draft starts from the last preset/model picked on the board,
+            // minus a choice the loaded lists no longer know.
+            const defaults = runtime.setupCatalog.remembered(draftDefaultsOf(current))
             const card = {
               id: uid(),
               title: '',
@@ -2234,6 +2808,8 @@ window.__ModuleLoader__.load({
               workspaceId: workspace?.workspaceId ?? null,
               workspacePath: workspace?.path ?? '',
               draftPrompt: '',
+              draftPreset: defaults.preset,
+              draftModel: defaults.model,
               slot,
               createdAt: Date.now(),
               outcome: null,
@@ -2300,6 +2876,8 @@ window.__ModuleLoader__.load({
               workspaceId: workspace?.workspaceId ?? null,
               workspacePath: workspace?.path ?? (summary.cwd ?? ''),
               draftPrompt: '',
+              draftPreset: '',
+              draftModel: null,
               slot,
               createdAt: Date.now(),
               outcome: null,
@@ -2477,6 +3055,47 @@ window.__ModuleLoader__.load({
               cards: current.cards.map((card) => (card.id === cardId ? { ...card, draftPrompt: text } : card)),
             })
             writeSoon()
+          },
+
+          /**
+           * Set a draft's preset or model. The pick also becomes the board's
+           * remembered choice, so the next new card starts from it.
+           */
+          setDraftSetup(cardId, patch) {
+            const current = board.getSnapshot()
+            const target = current.cards.find((card) => card.id === cardId)
+            if (target === undefined || target.sessionId !== null) return
+            const preset = patch.preset === undefined ? target.draftPreset : String(patch.preset).slice(0, 200)
+            const model = patch.model === undefined ? target.draftModel : normalizeModelSelection(patch.model)
+            if (preset === target.draftPreset && modelKey(model) === modelKey(target.draftModel)) return
+            const defaults = draftDefaultsOf(current)
+            board.set({
+              ...current,
+              draftDefaults: {
+                preset: patch.preset === undefined ? defaults.preset : preset,
+                model: patch.model === undefined ? defaults.model : model,
+              },
+              cards: current.cards.map((card) => (card.id === cardId
+                ? { ...card, draftPreset: preset, draftModel: model }
+                : card)),
+            })
+            writeNow()
+          },
+
+          /**
+           * Stop handing one remembered pick to new cards — the Host just refused
+           * it at the send. The card that hit the refusal keeps its pick on screen.
+           */
+          forgetDraftDefault(kind) {
+            const defaults = draftDefaultsOf(board.getSnapshot())
+            const empty = kind === 'model' ? defaults.model === null : defaults.preset === ''
+            if (empty) return
+            board.patch({
+              draftDefaults: kind === 'model'
+                ? { preset: defaults.preset, model: null }
+                : { preset: '', model: defaults.model },
+            })
+            writeNow()
           },
 
           /**
@@ -2830,12 +3449,16 @@ window.__ModuleLoader__.load({
             board.set({ ...current, sending: [...current.sending, cardId] })
             let reference = null
             try {
-              const sessionId = await uiWorkspace.connectWorkspace(card.workspaceId)
+              // The Host composes the blank or new Session under the chosen
+              // preset, and falls back to the deployment default without one.
+              const sessionId = await uiWorkspace.connectWorkspace(card.workspaceId,
+                card.draftPreset ? { agentPreset: card.draftPreset } : undefined)
               const sessions = ctx.get('sessions')
               reference = sessions.retain(sessionId, { source: `taskboard:${cardId}` })
               references.set(cardId, reference)
               await reference.ready
 
+              await applyModelChoice(card, sessionId)
               const session = sessions.binding(sessionId)?.session
               if (typeof session?.prompt !== 'function') throw new Error('session prompt is unavailable')
               const result = await session.prompt(
@@ -2856,7 +3479,11 @@ window.__ModuleLoader__.load({
                 sending: after.sending.filter((id) => id !== cardId),
                 sendError,
                 cards: after.cards.map((item) => (item.id === cardId
-                  ? { ...item, sessionId, state: 'running', draftPrompt: '', outcome: null }
+                  // The picks only mattered for this Session's creation; the
+                  // embedded composer owns any later switch.
+                  ? {
+                    ...item, sessionId, state: 'running', draftPrompt: '', draftPreset: '', draftModel: null, outcome: null,
+                  }
                   : item)),
                 windows: after.windows.map((win) => (win.cardId === cardId
                   ? { ...win, sessionId, reference }
@@ -2865,6 +3492,11 @@ window.__ModuleLoader__.load({
               writeNow()
             } catch (error) {
               console.error('[dsh-task-board] first prompt failed:', error)
+              // A choice the Host no longer has must not reach the next card either.
+              if (error?.code === 'session/model-unavailable') actions.forgetDraftDefault('model')
+              if (typeof error?.rpcError?.code === 'string' && error.rpcError.code.startsWith('agent-preset/')) {
+                actions.forgetDraftDefault('preset')
+              }
               if (reference !== null && references.get(cardId) === reference) {
                 references.delete(cardId)
                 try {
@@ -2879,7 +3511,7 @@ window.__ModuleLoader__.load({
                 sending: after.sending.filter((id) => id !== cardId),
                 sendError: {
                   ...after.sendError,
-                  [cardId]: error instanceof Error ? error.message : String(error),
+                  [cardId]: presetRefusal(error) ?? (error instanceof Error ? error.message : String(error)),
                 },
               })
             }
