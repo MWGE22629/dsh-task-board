@@ -693,12 +693,21 @@ function createRecall(ctx, outcomes, digests) {
     }
   }
 
-  return async function recall(sessionIds) {
+  /**
+   * @param stored - card facts already persisted in board.json, by sessionId.
+   *   Only for cards that are not mid-Turn: a running or settling card may
+   *   still carry the previous Turn's ending, which must not be answered as
+   *   the current one.
+   */
+  return async function recall(sessionIds, stored = new Map()) {
     const value = {}
     for (const id of sessionIds) {
       if (typeof id !== 'string') continue
-      let outcome = outcomes.get(id) ?? null
-      let text = digests.get(id)?.text ?? ''
+      const saved = stored.get(id)
+      // Reading the log costs a full zstd decode of the session; the card
+      // already holds both facts once a Turn has been classified.
+      let outcome = outcomes.get(id) ?? saved?.outcome ?? null
+      let text = digests.get(id)?.text ?? (typeof saved?.lastText === 'string' ? saved.lastText : '')
       if (outcome === null || text === '') {
         try {
           const record = await fromLog(id)
@@ -750,7 +759,13 @@ export function apply(ctx) {
     }
     if (method === 'outcomes') {
       const sessionIds = Array.isArray(payload?.sessionIds) ? payload.sessionIds : []
-      return { ok: true, value: await recall(sessionIds) }
+      const stored = new Map()
+      for (const card of (await store.load()).cards) {
+        if (card.sessionId !== null && card.state !== 'running' && card.state !== 'settling') {
+          stored.set(card.sessionId, card)
+        }
+      }
+      return { ok: true, value: await recall(sessionIds, stored) }
     }
     if (method === 'digests') {
       const sessionIds = Array.isArray(payload?.sessionIds) ? payload.sessionIds : []

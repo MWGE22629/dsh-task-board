@@ -1963,8 +1963,38 @@ window.__ModuleLoader__.load({
 
     /** Draft body: the input box, and nothing else. Enter sends. */
     function DraftBody({ card, busy, failed, t, actions }) {
-      const [text, setText] = React.useState(card?.draftPrompt ?? '')
+      const cardId = card?.id
+      const stored = card?.draftPrompt ?? ''
+      const [text, setText] = React.useState(stored)
+      const textRef = React.useRef(text)
+      const storedRef = React.useRef(stored)
+      const sentRef = React.useRef(false)
       const area = React.useRef(null)
+
+      /**
+       * The draft body is the only controlled input that lives inside the
+       * floating layer. Publishing every keystroke to the board store wakes
+       * every subscriber — including every other open window and the whole
+       * board — so a draft typed beside a few long conversations re-renders
+       * all of them per character. Keep the text local and write it back only
+       * when the user pauses, blurs, or closes the window.
+       */
+      const persist = React.useCallback((value) => {
+        if (cardId === undefined || storedRef.current === value) return
+        storedRef.current = value
+        actions.setDraft(cardId, value)
+      }, [cardId, actions])
+
+      React.useEffect(() => {
+        const timer = setTimeout(() => persist(textRef.current), 800)
+        return () => clearTimeout(timer)
+      }, [text, persist])
+
+      // Closing the window must keep the half-written prompt on the card.
+      React.useEffect(() => () => {
+        if (!sentRef.current) persist(textRef.current)
+      }, [persist])
+
       React.useEffect(() => {
         area.current?.focus()
       }, [])
@@ -1978,13 +2008,20 @@ window.__ModuleLoader__.load({
           spellCheck: false,
           disabled: busy,
           onChange: (event) => {
-            setText(event.target.value)
-            actions.setDraft(card.id, event.target.value)
+            const value = event.target.value
+            sentRef.current = false
+            textRef.current = value
+            setText(value)
           },
+          onBlur: () => persist(textRef.current),
           onKeyDown: (event) => {
             if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
             event.preventDefault()
             if (text.trim() === '' || busy) return
+            sentRef.current = true
+            // The card keeps the prompt if the first send fails; sendDraft
+            // clears it again once the Session exists.
+            persist(textRef.current)
             actions.sendDraft(card.id, text)
           },
         }),
@@ -2014,11 +2051,39 @@ window.__ModuleLoader__.load({
         ))
     }
 
+    /**
+     * The floating layer only needs windows/cards plus the draft-send flags.
+     * Reading the whole board state makes every unrelated mutation — notably
+     * the once-a-second digest poll while any card runs — re-render every open
+     * window, including its embedded conversation. Return the previous slice
+     * whenever none of these references changed so React can bail out.
+     */
+    function useBoardWindowSlice(board) {
+      const cache = React.useRef(null)
+      const getSnapshot = React.useCallback(() => {
+        const next = board.getSnapshot()
+        const previous = cache.current
+        if (previous !== null
+          && previous.windows === next.windows
+          && previous.cards === next.cards
+          && previous.sending === next.sending
+          && previous.sendError === next.sendError) return previous
+        cache.current = {
+          windows: next.windows,
+          cards: next.cards,
+          sending: next.sending,
+          sendError: next.sendError,
+        }
+        return cache.current
+      }, [board])
+      return React.useSyncExternalStore(board.subscribe, getSnapshot, getSnapshot)
+    }
+
     /** shell.overlay — the floating layer and window lifetime owner. */
     function TaskWindowLayer(props) {
       const { board, actions, runtime, renderSlot, SessionProvider, useSessions, useSessionStatus } = props
       const t = props.t ?? local
-      const state = React.useSyncExternalStore(board.subscribe, board.getSnapshot)
+      const state = useBoardWindowSlice(board)
       const sessions = useSessions((snapshot) => snapshot)
       const statuses = useSessionStatus ? useSessionStatus((snapshot) => snapshot) : undefined
 
@@ -2405,6 +2470,8 @@ window.__ModuleLoader__.load({
 
           setDraft(cardId, text) {
             const current = board.getSnapshot()
+            const target = current.cards.find((card) => card.id === cardId)
+            if (target === undefined || target.draftPrompt === text) return
             board.set({
               ...current,
               cards: current.cards.map((card) => (card.id === cardId ? { ...card, draftPrompt: text } : card)),
