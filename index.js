@@ -752,7 +752,7 @@ exit 0
  * second Client, and its URL fragment tells the plugin which card to show.
  * The link is the one Desktop issues for "Open in Browser", loopback only.
  */
-function createPopout(ctx) {
+function createPopout(ctx, popoutClosed) {
   if (process.platform !== 'win32') {
     return async () => {
       throw new Error('external task windows are available on Windows only')
@@ -762,11 +762,16 @@ function createPopout(ctx) {
     const action = request?.action ?? 'open'
     const cardId = request?.cardId
     if (typeof cardId !== 'string' || !CARD_ID.test(cardId)) throw new Error('popout: a card id is required')
+    // The external page announces its close on pagehide; the DSH window asks
+    // this state when it regains focus, so no polling or window scanning.
+    if (action === 'status') return { open: !popoutClosed.has(cardId) }
     if (action === 'close') {
+      popoutClosed.delete(cardId)
       const result = await windowOperation(cardId, 'close')
       return { closed: result.found, ...result }
     }
     if (action !== 'open') throw new Error(`popout: unknown action ${action}`)
+    popoutClosed.delete(cardId)
 
     let url
     try {
@@ -989,7 +994,8 @@ export function apply(ctx) {
   const digests = createDigests()
   const recall = createRecall(ctx, outcomes, digests)
   const openPath = createOpener(ctx)
-  const popout = createPopout(ctx)
+  const popoutClosed = new Set()
+  const popout = createPopout(ctx, popoutClosed)
   ctx.effect(
     () => ctx.on('session/event', (session, event) => {
       digests.record(session, event)
@@ -1042,6 +1048,11 @@ export function apply(ctx) {
     // An external task window is a separate page whose console reaches no log;
     // it reports its own state here, where Desktop's log and diagnostics show it.
     if (method === 'report') {
+      const stage = payload?.stage
+      const card = payload?.detail?.card
+      // The external page's pagehide notice / boot handshake for the pin state.
+      if (stage === 'popout-closed' && typeof card === 'string' && CARD_ID.test(card)) popoutClosed.add(card)
+      else if (stage === 'boot' && typeof card === 'string' && CARD_ID.test(card)) popoutClosed.delete(card)
       ctx.logger?.warn?.(`[dsh-task-board] external page ${String(payload?.stage ?? '?').slice(0, 40)}: ${JSON.stringify(payload?.detail ?? {}).slice(0, 1500)}`)
       return { ok: true, value: { logged: true } }
     }

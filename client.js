@@ -2798,6 +2798,19 @@ window.__ModuleLoader__.load({
         return () => window.removeEventListener('resize', onResize)
       }, [])
 
+      // A closed external window must not leave the pin lit in this page.
+      React.useEffect(() => {
+        if (external || popoutState.cardId === null) return
+        const cardId = popoutState.cardId
+        const onFocus = () => {
+          if (document.visibilityState === 'hidden') return
+          // Let the closing page's beacon land before asking the Host.
+          setTimeout(() => runtime.reconcilePopout?.(cardId), 200)
+        }
+        window.addEventListener('focus', onFocus)
+        return () => window.removeEventListener('focus', onFocus)
+      }, [external, popoutState.cardId])
+
       // The external window is found on the desktop by its title: the task, the mark, the card.
       React.useEffect(() => {
         if (!external) return
@@ -2884,6 +2897,16 @@ window.__ModuleLoader__.load({
             const sessions = ctx.get('sessions')
             if (typeof sessions?.refresh !== 'function') return
             sessions.refresh().catch(() => {})
+          },
+          /**
+           * After this page regains focus, drop a pin whose external window
+           * reported closing. One tiny Host read per focus, no polling.
+           */
+          reconcilePopout: (cardId) => {
+            transport.call('popout', { action: 'status', cardId }).then((result) => {
+              if (result?.open !== false || runtime.popout.get().cardId !== cardId) return
+              runtime.popout.set({ cardId: null })
+            }).catch(() => {})
           },
           /**
            * The window that last took a pointer down (or was just opened).
@@ -4053,6 +4076,30 @@ window.__ModuleLoader__.load({
             hash: window.location.hash.slice(0, 90),
             desktopBridge: popoutBridge() !== null,
           })
+          // The page is going away (window close, or a reload): tell the Host
+          // through a beacon, which survives the unload where a normal RPC may not.
+          const popoutCardId = runtime.popoutMode
+          const announcePopoutClosed = () => {
+            const body = JSON.stringify({
+              type: 'client-request',
+              rpcId: newRequestId(),
+              method: ENDPOINT,
+              payload: { method: 'report', payload: { stage: 'popout-closed', detail: { card: popoutCardId } } },
+            })
+            try {
+              const route = `/api/${ENDPOINT}`
+              if (navigator.sendBeacon?.(route, new Blob([body], { type: 'application/json' })) === true) return
+              void fetch(route, {
+                method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: true,
+              }).catch(() => {})
+            } catch {
+              /* the page is leaving; nothing else can report it */
+            }
+          }
+          ctx.effect(() => {
+            window.addEventListener('pagehide', announcePopoutClosed)
+            return () => window.removeEventListener('pagehide', announcePopoutClosed)
+          }, 'dsh-task-board: external window close notice')
           for (const delay of [2500, 6000, 12000]) setTimeout(probePopout, delay)
         }
 
