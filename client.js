@@ -1921,9 +1921,9 @@ window.__ModuleLoader__.load({
      */
     async function readModelCatalog(remote) {
       const empty = { groups: [], failures: [], defaultModel: null, error: null }
-      if (typeof remote?.session?.modelCatalog !== 'function') return empty
+      if (typeof remote?.models?.catalog !== 'function') return empty
       try {
-        const result = await remote.session.modelCatalog()
+        const result = await remote.models.catalog()
         if (!result.ok) {
           return { ...empty, error: result.error?.message ?? local('setupLoadFailed') }
         }
@@ -1972,7 +1972,7 @@ window.__ModuleLoader__.load({
      * stale copy refreshes it in the background.
      *
      * The Remote faces are handed over by `attach` rather than read off the
-     * plugin's own context: `remote.agentPresets` and `remote.session` are
+     * plugin's own context: `remote.agentPresets` and `remote.models` are
      * nested cordis services, and a fiber may only read a service it injected.
      */
     function createSetupCatalog(ctx) {
@@ -2672,7 +2672,7 @@ window.__ModuleLoader__.load({
         }
 
         /**
-         * Reach `remote.agentPresets` and `remote.session` from a scope that
+         * Reach `remote.agentPresets` and `remote.models` from a scope that
          * declared them. Both are nested cordis services, which a fiber may
          * only read when it injected them; the board itself stays independent
          * of either namespace, and the picks simply stay hidden without them.
@@ -2681,7 +2681,7 @@ window.__ModuleLoader__.load({
           runtime.setupCatalog.attach(scope.remote)
           scope.effect(() => () => runtime.setupCatalog.detach(), 'dsh-task-board: setup remote faces')
         }
-        ctx.inject(['remote', 'remote.agentPresets', 'remote.session'], attachSetupRemote)
+        ctx.inject(['remote', 'remote.agentPresets', 'remote.models'], attachSetupRemote)
         let saveTimer = null
         let disposed = false
         let pollBusy = false
@@ -2969,7 +2969,13 @@ window.__ModuleLoader__.load({
               const sessions = ctx.get('sessions')
               if (typeof sessions?.retain !== 'function') return
               try {
-                reference = sessions.retain(card.sessionId, { source: `taskboard:${card.id}` })
+                reference = sessions.retain(card.sessionId, {
+                  source: `taskboard:${card.id}`,
+                  // The card window renders DSH's Conversation body through SessionProvider.
+                  // Since DSH 0.2.2-rc.3 that assembly only runs while a reference retains
+                  // the `conversation` facet; without it the window shows an empty snapshot.
+                  facets: { conversation: true },
+                })
                 references.set(card.id, reference)
                 reference.ready?.catch?.((error) => {
                   console.error('[dsh-task-board] session open failed:', error)
@@ -3454,7 +3460,11 @@ window.__ModuleLoader__.load({
               const sessionId = await uiWorkspace.connectWorkspace(card.workspaceId,
                 card.draftPreset ? { agentPreset: card.draftPreset } : undefined)
               const sessions = ctx.get('sessions')
-              reference = sessions.retain(sessionId, { source: `taskboard:${cardId}` })
+              reference = sessions.retain(sessionId, {
+                source: `taskboard:${cardId}`,
+                // This reference is also handed to the card window's SessionProvider.
+                facets: { conversation: true },
+              })
               references.set(cardId, reference)
               await reference.ready
 
