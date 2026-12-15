@@ -2898,16 +2898,17 @@ window.__ModuleLoader__.load({
         }
 
         /**
-         * Reach `remote.agentPresets` and `remote.models` from a scope that
-         * declared them. Both are nested cordis services, which a fiber may
-         * only read when it injected them; the board itself stays independent
-         * of either namespace, and the picks simply stay hidden without them.
+         * Reach `remote.agentPresets`, `remote.models` and `remote.session` from
+         * a scope that declared them. They are nested cordis services, which a
+         * fiber may only read when it injected them; the board itself stays
+         * independent of the namespaces, and the picks simply stay hidden
+         * without them. `session` remains needed for `selectModel` on send.
          */
         const attachSetupRemote = (scope) => {
           runtime.setupCatalog.attach(scope.remote)
           scope.effect(() => () => runtime.setupCatalog.detach(), 'dsh-task-board: setup remote faces')
         }
-        ctx.inject(['remote', 'remote.agentPresets', 'remote.models'], attachSetupRemote)
+        ctx.inject(['remote', 'remote.agentPresets', 'remote.models', 'remote.session'], attachSetupRemote)
         let saveTimer = null
         let disposed = false
         let pollBusy = false
