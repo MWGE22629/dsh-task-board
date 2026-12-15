@@ -14,9 +14,12 @@
 import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
-import { spawn } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
+import { statSync } from 'node:fs'
 
 const ENDPOINT = 'dsh-task-board'
+/** The external task window's title ends with this mark and the card id; the OS window is found by it. */
+const POPOUT_MARK = 'dsh-task-board'
 const ROUTE = `/api/${ENDPOINT}`
 const DOC_VERSION = 1
 
@@ -561,6 +564,232 @@ function createOpener(ctx) {
   }
 }
 
+const CARD_ID = /^[A-Za-z0-9_-]{1,80}$/u
+/** Browsers that support the chromeless `--app=` window. */
+const APP_MODE_BROWSERS = new Set(['chrome.exe', 'chromium.exe', 'msedge.exe', 'brave.exe', 'vivaldi.exe'])
+const POWERSHELL = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+
+/** One `REG_SZ` value of a registry key (`name` empty for its default value), or undefined. */
+function registryString(key, name = '') {
+  const result = spawnSync('reg.exe', ['query', key, ...(name === '' ? ['/ve'] : ['/v', name])], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 8000,
+  })
+  if (result.status !== 0 || typeof result.stdout !== 'string') return undefined
+  // A value line: `    (Default)    REG_SZ    value` for the default value, else `    Name    REG_SZ    value`.
+  // The default label is localised ("(默认)" on a Chinese Windows, in the OEM code
+  // page), so the default-value query is recognised by its only REG_ line instead.
+  return result.stdout.split(/\r?\n/)
+    .find((line) => (name === '' ? /\bREG_\w+\s+/.test(line) : new RegExp(`^\\s*${name}\\s+REG_`).test(line)))
+    ?.replace(/^\s*(\(Default\)|\S+)?\s*REG_\w+\s+/, '').trim() || undefined
+}
+
+function isAppBrowser(executable) {
+  return APP_MODE_BROWSERS.has(executable.split(/[\\/]/).pop()?.toLowerCase() ?? '')
+}
+
+/** The executable of a `shell\open\command` registry value: the quoted path, else the first word. */
+function commandExecutable(command) {
+  const quoted = /^"([^"]+)"/.exec(command)
+  return quoted === null ? command.split(/\s+/)[0] : quoted[1]
+}
+
+/** Names of the subkeys of a registry key, or an empty list when the key is absent. */
+function registrySubkeys(key) {
+  const result = spawnSync('reg.exe', ['query', key], { encoding: 'utf8', windowsHide: true, timeout: 8000 })
+  if (result.status !== 0 || typeof result.stdout !== 'string') return []
+  // Key lines carry a backslash and no value; the header line repeats the queried key
+  // under its long hive name (HKCU comes back as HKEY_CURRENT_USER).
+  const root = key.trim().split('\\').pop()
+  return result.stdout.split(/\r?\n/)
+    .filter((line) => /^HKEY_\S+\\/.test(line.trim()) && !line.includes('REG_'))
+    .map((line) => line.trim().split('\\').pop())
+    .filter((name) => name !== undefined && name !== '' && name !== root)
+}
+
+function fileExists(executable) {
+  try {
+    return statSync(executable).isFile()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Chromium-family browsers from the registry only, which is where Windows
+ * itself lists them: the default http handler first, then every browser the
+ * user registered (the "Default apps" list), then App Paths. Nothing on disk
+ * is searched and no running process is inspected. Each path is checked to
+ * exist before it is returned.
+ */
+function knownAppBrowsers() {
+  const found = []
+  const add = (executable) => {
+    if (executable !== undefined && isAppBrowser(executable) && fileExists(executable) && !found.includes(executable)) found.push(executable)
+  }
+  const progId = registryString('HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Shell\\Associations\\UrlAssociations\\http\\UserChoice', 'ProgId')
+  if (progId !== undefined) {
+    const command = registryString(`HKCU\\SOFTWARE\\Classes\\${progId}\\shell\\open\\command`)
+      ?? registryString(`HKLM\\SOFTWARE\\Classes\\${progId}\\shell\\open\\command`)
+    if (command !== undefined) add(commandExecutable(command))
+  }
+  for (const name of APP_MODE_BROWSERS) {
+    for (const hive of ['HKLM', 'HKCU']) {
+      const path = registryString(`${hive}\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${name}`)
+      if (path !== undefined) add(path)
+    }
+  }
+  for (const hive of ['HKCU', 'HKLM']) {
+    const root = `${hive}\\SOFTWARE\\Clients\\StartMenuInternet`
+    for (const id of registrySubkeys(root)) {
+      const command = registryString(`${root}\\${id}\\shell\\open\\command`)
+      if (command !== undefined) add(commandExecutable(command))
+    }
+  }
+  return found
+}
+
+/**
+ * The browser an external task window is opened in: the first one the
+ * registry names. Throws a usable message when it names none.
+ */
+function findAppBrowser() {
+  const candidates = knownAppBrowsers()
+  if (candidates.length === 0) {
+    throw new Error('no Chromium-based browser (Chrome, Edge, Chromium) is registered with Windows; set one as the default browser')
+  }
+  return candidates[0]
+}
+
+/**
+ * Find the external window of `cardId` by its title and act on it.
+ *
+ * One Windows PowerShell process with an in-memory C# type: EnumWindows for
+ * the handle, then `topmost` (HWND_TOPMOST) or `close` (HWND_NOTOPMOST and
+ * WM_CLOSE). The browser opens its window some time after it is started, so
+ * the search is retried for a few seconds. The script travels base64-encoded
+ * so no quoting layer sees it; the mark is passed by environment. The wait is
+ * asynchronous on purpose: a synchronous one would stall this Host, and with
+ * it all of DSH.
+ */
+function windowOperation(cardId, operation) {
+  const flags = operation === 'topmost'
+    ? '$after = [IntPtr](-1); $post = ""'
+    : '$after = [IntPtr](-2); $post = "[void][TBWin]::PostMessage($found, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)"'
+  const script = `
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class TBWin {
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+}
+'@
+$prefix = $env:TB_WIN_MARK
+$script:found = [IntPtr]::Zero
+$callback = [TBWin+EnumProc]{
+  param($h, $l)
+  if ([TBWin]::IsWindowVisible($h)) {
+    $text = New-Object System.Text.StringBuilder 1024
+    [void][TBWin]::GetWindowText($h, $text, 1024)
+    if ($text.ToString().Contains($prefix)) { $script:found = $h; return $false }
+  }
+  return $true
+}
+$deadline = (Get-Date).AddSeconds([int]$env:TB_WIN_WAIT)
+while ($true) {
+  [void][TBWin]::EnumWindows($callback, [IntPtr]::Zero)
+  if ($script:found -ne [IntPtr]::Zero) { break }
+  if ((Get-Date) -ge $deadline) { exit 2 }
+  Start-Sleep -Milliseconds 400
+}
+${flags}
+if ($post -ne '') { Invoke-Expression $post }
+[void][TBWin]::SetWindowPos($script:found, $after, 0, 0, 0, 0, 0x0043)
+exit 0
+`
+  return new Promise((resolve, reject) => {
+    execFile(POWERSHELL, [
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand',
+      Buffer.from(script, 'utf16le').toString('base64'),
+    ], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 30000,
+      env: {
+        ...process.env,
+        TB_WIN_MARK: `${POPOUT_MARK} ${cardId}`,
+        TB_WIN_WAIT: operation === 'topmost' ? '15' : '3',
+      },
+    }, (error, stdout, stderr) => {
+      // 0 = acted, 2 = no such window was found; anything else is a failure worth reading.
+      const status = error === null ? 0 : typeof error.code === 'number' ? error.code : -1
+      const failed = status !== 0 && status !== 2
+      resolve({
+        found: status === 0,
+        status,
+        ...(failed ? { detail: String(stderr || '').trim().slice(0, 400) || String(stdout || '').trim().slice(0, 400) || error?.message || '' } : {}),
+      })
+    })
+  })
+}
+
+/**
+ * External task windows, for the Client half's 📌.
+ *
+ * DSH Desktop creates no window for a page (it denies every `window.open`
+ * and Document Picture-in-Picture), so the window comes from outside instead:
+ * an application-mode window of the user's default browser — no address bar,
+ * no bookmarks bar — showing this Host's own web client. That page is a
+ * second Client, and its URL fragment tells the plugin which card to show.
+ * The link is the one Desktop issues for "Open in Browser", loopback only.
+ */
+function createPopout(ctx) {
+  if (process.platform !== 'win32') {
+    return async () => {
+      throw new Error('external task windows are available on Windows only')
+    }
+  }
+  return async function popout(request) {
+    const action = request?.action ?? 'open'
+    const cardId = request?.cardId
+    if (typeof cardId !== 'string' || !CARD_ID.test(cardId)) throw new Error('popout: a card id is required')
+    if (action === 'close') {
+      const result = await windowOperation(cardId, 'close')
+      return { closed: result.found, ...result }
+    }
+    if (action !== 'open') throw new Error(`popout: unknown action ${action}`)
+
+    let url
+    try {
+      url = new URL(String(request?.url))
+    } catch {
+      throw new Error('popout: the web client address is missing')
+    }
+    // Only this machine's own client may be opened: the link is a login.
+    if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.protocol !== 'http:') {
+      throw new Error('popout: only the loopback web client can be opened in a task window')
+    }
+    url.hash = `${POPOUT_MARK}-popout=${cardId}`
+    const executable = await findAppBrowser()
+    const child = spawn(executable, [`--app=${url.href}`, '--window-size=820,760'], { detached: true, stdio: 'ignore' })
+    child.on('error', (error) => {
+      ctx.logger?.warn?.(`[dsh-task-board] popout could not start the browser -> ${error?.message ?? error}`)
+    })
+    child.unref()
+    const result = await windowOperation(cardId, 'topmost')
+    return { opened: true, topmost: result.found, browser: executable, ...result }
+  }
+}
+
 function createDigests() {
   const table = new Map()
 
@@ -760,6 +989,7 @@ export function apply(ctx) {
   const digests = createDigests()
   const recall = createRecall(ctx, outcomes, digests)
   const openPath = createOpener(ctx)
+  const popout = createPopout(ctx)
   ctx.effect(
     () => ctx.on('session/event', (session, event) => {
       digests.record(session, event)
@@ -805,6 +1035,15 @@ export function apply(ctx) {
     }
     if (method === 'open') {
       return { ok: true, value: openPath(payload) }
+    }
+    if (method === 'popout') {
+      return { ok: true, value: await popout(payload) }
+    }
+    // An external task window is a separate page whose console reaches no log;
+    // it reports its own state here, where Desktop's log and diagnostics show it.
+    if (method === 'report') {
+      ctx.logger?.warn?.(`[dsh-task-board] external page ${String(payload?.stage ?? '?').slice(0, 40)}: ${JSON.stringify(payload?.detail ?? {}).slice(0, 1500)}`)
+      return { ok: true, value: { logged: true } }
     }
     return { ok: false, error: { code: 'taskboard/bad-method', message: `unknown method ${method}`, details: {} } }
   }

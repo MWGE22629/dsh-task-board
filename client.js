@@ -7,6 +7,13 @@
  * Session reference, destroys the window, and puts the card back in its slot.
  * A card is on the board XOR its window is open.
  *
+ * Optional: the window's 图钉按钮 shows it outside DSH. DSH Desktop creates
+ * no window for a page, so the Host opens the web client in an
+ * application-mode browser window (always on top) whose URL fragment names
+ * the card; that page is this same Client with `popoutMode` set — it raises
+ * that one window full-bleed over a backdrop. It is a second Client: the
+ * Session is shared, the board keeps each page's own windows.
+ *
  * Native seams only:
  *   sidebar.panellist  list  { id, order, label }   the icon beside Plugins
  *   main               keyed { key: 'taskboard' }   the board itself
@@ -41,6 +48,16 @@ window.__ModuleLoader__.load({
       'state.draft': '草稿',
       collapse: '收回看板',
       collapseHint: '收回看板（Esc）',
+      pip: '置于桌面',
+      pipHint: '置于桌面：在 DSH 外面开一个独立的置顶窗口显示这个任务',
+      unpip: '收回桌面窗口',
+      unpipHint: '关闭桌面上的置顶窗口',
+      pipFailed: '无法置于桌面',
+      popoutDesktopOnly: '桌面置顶窗口只在 DSH 桌面端可用',
+      popoutBrowserAccess: '请先在 DSH 设置中打开「浏览器访问」（仅需本机）',
+      popoutMissing: '无法打开这张任务卡，可以关闭此窗口',
+      popoutCloseHint: '可以关闭此窗口了',
+      popoutExternalClose: '关闭桌面窗口',
       draftPlaceholder: '第一条指令 — Enter 发送，Shift+Enter 换行',
       creating: '正在创建会话…',
       sendFailed: '第一条指令发送失败',
@@ -135,6 +152,16 @@ window.__ModuleLoader__.load({
       untitled: 'To plan',
       collapse: 'Back to the board',
       collapseHint: 'Back to the board (Esc)',
+      pip: 'Pin to desktop',
+      pipHint: 'Pin to desktop: show this task in a separate always-on-top window outside DSH',
+      unpip: 'Close the desktop window',
+      unpipHint: 'Close the always-on-top desktop window',
+      pipFailed: 'Could not pin to desktop',
+      popoutDesktopOnly: 'Desktop task windows are available in DSH Desktop only',
+      popoutBrowserAccess: 'Turn on "Browser access" in the DSH settings first (this machine only)',
+      popoutMissing: 'This task could not be opened; this window can be closed',
+      popoutCloseHint: 'This window can be closed',
+      popoutExternalClose: 'Close the desktop window',
       draftPlaceholder: 'First instruction — Enter sends, Shift+Enter adds a line',
       creating: 'Creating the session…',
       sendFailed: 'The first instruction failed',
@@ -342,7 +369,7 @@ window.__ModuleLoader__.load({
 .tb-rowadd:hover{background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary)}
 .tb-overlay{position:fixed;inset:0;pointer-events:none}
 .tbwin{position:fixed;display:flex;flex-direction:column;pointer-events:auto;border-radius:12px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);box-shadow:0 18px 48px rgba(0,0,0,.28);overflow:hidden;min-width:340px;min-height:240px}
-.tbwin-head{display:flex;align-items:center;gap:8px;height:34px;flex:none;padding:0 6px 0 12px;background:var(--dsw-alias-bg-layer-2);border-bottom:1px solid var(--dsw-alias-border-l1);cursor:grab;user-select:none;touch-action:none}
+.tbwin-head{position:relative;display:flex;align-items:center;gap:8px;height:34px;flex:none;padding:0 6px 0 12px;background:var(--dsw-alias-bg-layer-2);border-bottom:1px solid var(--dsw-alias-border-l1);cursor:grab;user-select:none;touch-action:none}
 .tbwin-head:active{cursor:grabbing}
 .tbwin-h{position:absolute;z-index:40;touch-action:none}
 .tbwin-h-n{top:0;left:11px;right:11px;height:6px;cursor:ns-resize}
@@ -357,6 +384,18 @@ window.__ModuleLoader__.load({
 .tbwin-ws{margin-left:auto;font-size:11px;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:38%}
 .tbwin-collapse{position:relative;z-index:50;flex:none;width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:none;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font-size:16px;line-height:1;cursor:pointer;padding:0}
 .tbwin-collapse:hover{background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary)}
+.tbwin-pip{position:relative;z-index:50;flex:none;width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:none;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1;cursor:pointer;padding:0;opacity:.55}
+.tbwin-pip:hover{background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary);opacity:1}
+.tbwin-pip.is-on{opacity:1;color:var(--dsw-alias-brand-primary)}
+/* An external window fills its browser window; the OS window is moved and sized instead. */
+.tbwin.is-pinned{left:0;top:0;width:100%;height:100%;min-width:0;min-height:0;border:none;border-radius:0;box-shadow:none;z-index:auto}
+.tbwin.is-pinned .tbwin-head{cursor:default}
+.tbwin.is-pinned .tbwin-h{display:none}
+/* An external task window is a full web client; the page covers everything but the task. */
+.tb-overlay.is-popout{z-index:2147483000}
+.tb-popout-backdrop{position:fixed;inset:0;z-index:0;background:var(--dsw-alias-bg-base);pointer-events:auto}
+.tb-overlay.is-popout .tbwin{z-index:2147483001}
+.tb-popout-note{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2147483002;padding:14px 18px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:13px;pointer-events:auto}
 /* Draft header picks. The title never gives way; the path folds before the picks clip. */
 .tbwin-head.has-setup .tbwin-title{flex-shrink:0}
 .tbwin-head.has-setup .tbwin-ws{flex-shrink:3}
@@ -807,6 +846,49 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // ------------------------------------------------------ external task window
+
+    /** The external window is the web client opened with this fragment; its title carries the same mark. */
+    const POPOUT_MARK = 'dsh-task-board'
+
+    /** The card an external task window was opened for, read from the URL fragment, else null. */
+    function popoutCardFromLocation() {
+      try {
+        const match = new RegExp(`(?:^|[#&])${POPOUT_MARK}-popout=([A-Za-z0-9_-]{1,80})`).exec(window.location.hash)
+        return match === null ? null : match[1]
+      } catch {
+        return null
+      }
+    }
+
+    /** True on DSH Desktop, where the shell hands out the web client's own login link. */
+    function popoutBridge() {
+      const bridge = typeof window === 'undefined' ? undefined : window.desktopNext
+      return typeof bridge?.browserLinks === 'function' ? bridge : null
+    }
+
+    /**
+     * Which card's window is open outside DSH, or null; one at a time. A
+     * page that is itself an external window keeps its own flags here.
+     */
+    function createPopoutState() {
+      let state = { cardId: null, error: null, missing: false, leaving: false }
+      const listeners = new Set()
+      return {
+        get: () => state,
+        subscribe(listener) {
+          listeners.add(listener)
+          return () => {
+            listeners.delete(listener)
+          }
+        },
+        set(patch) {
+          state = { ...state, ...patch }
+          for (const listener of listeners) listener()
+        },
+      }
+    }
+
     /**
      * Map one Host-recorded `TurnEndReason` onto a card state.
      * `completed` / `max-tokens` / `forked` are normal endings; `error` and
@@ -959,15 +1041,21 @@ window.__ModuleLoader__.load({
             event.stopPropagation()
             onPin(card.id)
           },
-        }, h('svg', { viewBox: '0 0 16 16', width: 12, height: 12, 'aria-hidden': true },
-          h('path', {
-            d: 'M6 1h4l-.8 4 2.3 2.2H3.5L5.8 5 5 1zM8 7.2V15',
-            fill: pinned ? 'currentColor' : 'none',
-            stroke: 'currentColor',
-            strokeWidth: 1.3,
-            strokeLinejoin: 'round',
-            strokeLinecap: 'round',
-          }))),
+        }, h('svg', {
+          viewBox: '0 0 24 24',
+          width: 13,
+          height: 13,
+          fill: pinned ? 'currentColor' : 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.8,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
+        },
+        h('path', { d: 'M12 17v5' }),
+        h('path', {
+          d: 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z',
+        }))),
         h('button', {
           type: 'button',
           className: `tb-card-x${armed ? ' is-armed' : ''}`,
@@ -2270,8 +2358,11 @@ window.__ModuleLoader__.load({
      * to the captured element, so per-element move/up handlers stop firing as soon
      * as the pointer leaves the header. The drag instead binds window-level
      * listeners for its own duration, which stays responsive anywhere on screen.
+     *
+     * `external` is the window of a page that is itself an external task
+     * window: it fills the browser window, and `pinned` is then always true.
      */
-    function TaskWindow({ win, card, summary, t, actions, catalog, busy, children }) {
+    function TaskWindow({ win, card, summary, t, actions, catalog, busy, children, pinned, external, popout }) {
       const frame = React.useRef(null)
       const live = card === undefined ? undefined : summaryTitle(summary)
       const title = live ?? (card === undefined || card.title === '' ? t('untitled') : card.title)
@@ -2329,6 +2420,7 @@ window.__ModuleLoader__.load({
 
       // Self-heal a restored window whose header would land under the chrome.
       React.useEffect(() => {
+        if (pinned) return
         const element = frame.current
         if (element === null) return
         const next = reachableOrigin(element, win.x, win.y, win.h)
@@ -2339,8 +2431,8 @@ window.__ModuleLoader__.load({
       }, [win.cardId])
 
       const handleDown = (event) => {
-        if (event.button !== 0) return
-        if (event.target.closest('.tbwin-collapse, .tbwin-setup') !== null) return
+        if (event.button !== 0 || pinned) return
+        if (event.target.closest('.tbwin-collapse, .tbwin-setup, .tbwin-pip') !== null) return
         const element = frame.current
         if (element === null) return
         event.preventDefault()
@@ -2380,7 +2472,7 @@ window.__ModuleLoader__.load({
       }
 
       const startResize = (event, dir) => {
-        if (event.button !== 0) return
+        if (event.button !== 0 || pinned) return
         event.preventDefault()
         event.stopPropagation()
         const element = frame.current
@@ -2422,8 +2514,9 @@ window.__ModuleLoader__.load({
 
       return h('section', {
         ref: frame,
-        className: 'tbwin',
-        style: { left: `${win.x}px`, top: `${win.y}px`, width: `${win.w}px`, height: `${win.h}px`, zIndex: win.z },
+        className: pinned ? 'tbwin is-pinned' : 'tbwin',
+        // Pinned, the stylesheet places the window; only the order stays.
+        style: pinned ? {} : { left: `${win.x}px`, top: `${win.y}px`, width: `${win.w}px`, height: `${win.h}px`, zIndex: win.z },
         onPointerDown: () => actions.focusWindow(win.cardId),
         'data-card': win.cardId,
       },
@@ -2456,13 +2549,38 @@ window.__ModuleLoader__.load({
         },
       }) : null,
       card?.workspacePath ? h('span', { className: 'tbwin-ws', title: card.workspacePath }, card.workspacePath) : null,
+      // The external page offers no pin: it is already the desktop window.
+      !external && popoutBridge() !== null ? h('button', {
+        type: 'button',
+        className: `tbwin-pip${popout ? ' is-on' : ''}`,
+        title: popout ? t('unpipHint') : t('pipHint'),
+        'aria-label': popout ? t('unpip') : t('pip'),
+        'aria-pressed': popout,
+        onPointerDown: (event) => event.stopPropagation(),
+        onClick: () => (popout ? actions.unpinWindow(win.cardId) : actions.pinWindow(win.cardId)),
+      }, h('svg', {
+        viewBox: '0 0 24 24',
+        width: 13,
+        height: 13,
+        fill: popout ? 'currentColor' : 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.8,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+        style: { display: 'block' },
+      },
+      h('path', { d: 'M12 17v5' }),
+      h('path', {
+        d: 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z',
+      }))) : null,
       h('button', {
         type: 'button',
         className: 'tbwin-collapse',
-        title: t('collapseHint'),
-        'aria-label': t('collapse'),
+        title: external ? t('popoutExternalClose') : t('collapseHint'),
+        'aria-label': external ? t('popoutExternalClose') : t('collapse'),
         onPointerDown: (event) => event.stopPropagation(),
-        onClick: () => actions.collapseWindow(win.cardId),
+        onClick: () => (external ? actions.leavePopout() : actions.collapseWindow(win.cardId)),
       }, '−')),
       h('div', { className: 'tbwin-body' }, children),
       // Handles paint last: the embedded conversation owns the bottom band
@@ -2580,12 +2698,14 @@ window.__ModuleLoader__.load({
           && previous.windows === next.windows
           && previous.cards === next.cards
           && previous.sending === next.sending
-          && previous.sendError === next.sendError) return previous
+          && previous.sendError === next.sendError
+          && previous.ready === next.ready) return previous
         cache.current = {
           windows: next.windows,
           cards: next.cards,
           sending: next.sending,
           sendError: next.sendError,
+          ready: next.ready,
         }
         return cache.current
       }, [board])
@@ -2597,12 +2717,80 @@ window.__ModuleLoader__.load({
       const { board, actions, runtime, renderSlot, SessionProvider, useSessions, useSessionStatus } = props
       const t = props.t ?? local
       const state = useBoardWindowSlice(board)
+      const popout = runtime.popout
+      const popoutState = React.useSyncExternalStore(popout.subscribe, popout.get, popout.get)
+      // This page may itself be an external task window, opened for one card.
+      const external = runtime.popoutMode !== null
       const sessions = useSessions((snapshot) => snapshot)
       const statuses = useSessionStatus ? useSessionStatus((snapshot) => snapshot) : undefined
+      const askedList = React.useRef(false)
 
       React.useEffect(() => {
         actions.syncFromSessions(sessions, statuses)
       }, [sessions, statuses])
+
+      /**
+       * An external task window opens its one card from here, not at boot.
+       *
+       * `sessions.retain` only knows a Session that is already open on this page
+       * or named in the Session list, and a fresh Client loads that list on its
+       * own schedule. The list this component already subscribes to is the same
+       * one, so the open waits for the render on which the card's Session
+       * appears in it, asking the service for one refresh when it can. A draft
+       * has no Session and opens at once; a card whose Session never arrives is
+       * reported, so the window never stays silently empty.
+       */
+      React.useEffect(() => {
+        if (!external || popoutState.leaving || popoutState.missing) return
+        // The board document hydrates asynchronously; until it lands every card
+        // looks absent. Only judge the card once the document is in.
+        if (!state.ready) return
+        const cardId = runtime.popoutMode
+        if (state.windows.some((win) => win.cardId === cardId)) return
+        const card = state.cards.find((item) => item.id === cardId)
+        if (card === undefined) {
+          runtime.popout.set({ missing: true })
+          return
+        }
+        if (card.sessionId === null) {
+          actions.openCard(cardId)
+          return
+        }
+        const listed = sessions?.byId?.[card.sessionId] !== undefined
+        if (!listed) {
+          // A fresh Client pulls the Session list on its own schedule; ask once
+          // when the service exposes its refresh and keep waiting for the list.
+          if (!askedList.current) {
+            askedList.current = true
+            runtime.refreshSessions?.()
+          }
+          return
+        }
+        runtime.report?.('opening', { card: cardId, state: card.state, listed: true, listSize: Object.keys(sessions.byId).length })
+        actions.openCard(cardId)
+        const after = board.getSnapshot()
+        runtime.report?.('opened', { windowsAfter: after.windows.length, opened: after.windows.some((win) => win.cardId === cardId) })
+      }, [external, popoutState.leaving, popoutState.missing, sessions, state.ready, state.cards, state.windows])
+
+      // A Session that never reaches the list: say so instead of an empty window.
+      React.useEffect(() => {
+        if (!external) return
+        const timer = setTimeout(() => {
+          const current = board.getSnapshot()
+          const card = current.cards.find((item) => item.id === runtime.popoutMode)
+          if (card === undefined || current.windows.some((win) => win.cardId === card.id)) return
+          runtime.report?.('never-listed', {
+            card: card.id,
+            state: card.state,
+            listSize: Object.keys(sessions?.byId ?? {}).length,
+            listIds: Object.keys(sessions?.byId ?? {}).slice(0, 20),
+          })
+          runtime.popout.set({ missing: true })
+        }, 20000)
+        return () => clearTimeout(timer)
+        // Deliberately not re-run on `sessions`: one deadline from mount.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [external])
 
       React.useEffect(() => {
         const onResize = () => actions.clampWindows()
@@ -2610,8 +2798,32 @@ window.__ModuleLoader__.load({
         return () => window.removeEventListener('resize', onResize)
       }, [])
 
-      return h('div', { className: 'tb-overlay' },
-        state.windows.map((win) => {
+      // The external window is found on the desktop by its title: the task, the mark, the card.
+      React.useEffect(() => {
+        if (!external) return
+        const card = state.cards.find((item) => item.id === runtime.popoutMode)
+        const summary = card?.sessionId ? sessions?.byId?.[card.sessionId] : undefined
+        const name = summaryTitle(summary)
+          ?? (card === undefined || card.title === '' ? t('untitled') : card.title)
+        document.title = `${name} · ${POPOUT_MARK} ${runtime.popoutMode}`
+      })
+
+      const overlay = (children) => h('div', { className: external ? 'tb-overlay is-popout' : 'tb-overlay' }, children)
+      if (external && (popoutState.leaving || popoutState.missing)) {
+        return overlay([
+          h('div', { key: 'backdrop', className: 'tb-popout-backdrop' }),
+          h('div', { key: 'note', className: 'tb-popout-note', role: 'status' },
+            t(popoutState.missing ? 'popoutMissing' : 'popoutCloseHint')),
+        ])
+      }
+      const shown = external
+        ? state.windows.filter((win) => win.cardId === runtime.popoutMode)
+        : state.windows
+      return overlay([
+        // The external page is a whole web client; the backdrop leaves only the task visible.
+        external ? h('div', { key: 'backdrop', className: 'tb-popout-backdrop' }) : null,
+        popoutState.error ? h('div', { key: 'error', className: 'tb-popout-note', role: 'status' }, popoutState.error.text) : null,
+        shown.map((win) => {
           const card = state.cards.find((item) => item.id === win.cardId)
           const summary = card?.sessionId ? sessions?.byId?.[card.sessionId] : undefined
           let body
@@ -2629,7 +2841,7 @@ window.__ModuleLoader__.load({
             body = h(SessionProvider, { session: win.reference },
               renderSlot(WINDOW_SLOT, { cardId: win.cardId }))
           }
-          return h(TaskWindow, {
+          const window_ = h(TaskWindow, {
             key: win.cardId,
             win,
             card,
@@ -2638,8 +2850,12 @@ window.__ModuleLoader__.load({
             actions,
             catalog: runtime.setupCatalog,
             busy: state.sending.includes(win.cardId),
+            pinned: external,
+            external,
+            popout: popoutState.cardId === win.cardId,
           }, body)
-        }))
+          return window_
+        })])
     }
 
     // ------------------------------------------------------------- plugin
@@ -2659,6 +2875,16 @@ window.__ModuleLoader__.load({
         const windowSize = new Map()
         const runtime = {
           runningSince,
+          /** The card whose window is open outside DSH (one at a time), and the last refusal. */
+          popout: createPopoutState(),
+          /** The card this page was opened for, when this page is itself an external task window. */
+          popoutMode: popoutCardFromLocation(),
+          /** Pull the Client's Session list again; a fresh external page may not have it yet. */
+          refreshSessions: () => {
+            const sessions = ctx.get('sessions')
+            if (typeof sessions?.refresh !== 'function') return
+            sessions.refresh().catch(() => {})
+          },
           /**
            * The window that last took a pointer down (or was just opened).
            * Window-level keys resolve to it when the key event itself has no
@@ -2787,6 +3013,23 @@ window.__ModuleLoader__.load({
         }
 
         // --- actions ----------------------------------------------------
+
+        /** A refusal to show in the DSH window for a while, on the card's own window header. */
+        let popoutErrorTimer = null
+
+        const showPopoutError = (text) => {
+          runtime.popout.set({ error: { text } })
+          if (popoutErrorTimer !== null) clearTimeout(popoutErrorTimer)
+          popoutErrorTimer = setTimeout(() => {
+            popoutErrorTimer = null
+            if (runtime.popout.get().error !== null) runtime.popout.set({ error: null })
+          }, 15000)
+        }
+
+        /** Ask the Host to close the external window of `cardId`; a window that is already gone is fine. */
+        const closeExternal = (cardId) => transport.call('popout', { action: 'close', cardId }).catch((error) => {
+          console.error('[dsh-task-board] external window close failed:', error?.message ?? error)
+        })
 
         const actions = {
           /** Create a draft card, bound to `workspaceId` when given, else to the active workspace. */
@@ -2982,6 +3225,15 @@ window.__ModuleLoader__.load({
                 })
               } catch (error) {
                 console.error('[dsh-task-board] retain failed:', error)
+                if (runtime.popoutMode !== null) {
+                  report('retain-failed', {
+                    card: card.id,
+                    name: error?.name ?? null,
+                    message: String(error?.message ?? error).slice(0, 300),
+                    code: error?.code ?? error?.rpcError?.code ?? null,
+                    keys: error !== null && typeof error === 'object' ? Object.keys(error).slice(0, 12) : null,
+                  })
+                }
                 return
               }
             }
@@ -3002,6 +3254,68 @@ window.__ModuleLoader__.load({
             }
             board.set({ ...current, windows: [...current.windows, win], zTop: current.zTop + 1 })
             runtime.activeCardId = card.id
+          },
+
+          /**
+           * Show one open window outside DSH: the Host starts an application-mode
+           * window of the user's browser on this Host's web client, opened for
+           * this card, and makes it always on top. The link is the one Desktop
+           * issues for "Open in Browser", so the page needs no sign-in.
+           */
+          async pinWindow(cardId) {
+            const current = board.getSnapshot()
+            if (!current.windows.some((win) => win.cardId === cardId)) return
+            runtime.popout.set({ error: null })
+            if (runtime.popout.get().cardId === cardId) return actions.unpinWindow(cardId)
+            const bridge = popoutBridge()
+            if (bridge === null) {
+              showPopoutError(say('popoutDesktopOnly'))
+              return
+            }
+            let links
+            try {
+              links = await bridge.browserLinks()
+            } catch (error) {
+              showPopoutError(`${say('pipFailed')}: ${error?.message ?? error}`)
+              return
+            }
+            if (typeof links?.localUrl !== 'string' || links.localUrl === '') {
+              showPopoutError(say('popoutBrowserAccess'))
+              return
+            }
+            // One external window at a time; the previous one is closed.
+            const previous = runtime.popout.get().cardId
+            if (previous !== null) void closeExternal(previous)
+            try {
+              const result = await transport.call('popout', { action: 'open', url: links.localUrl, cardId })
+              console.error(`[dsh-task-board] external window: ${cardId} ${JSON.stringify(result)}`)
+              if (result?.opened !== true) throw new Error(result?.detail || 'the Host did not start the window')
+              runtime.popout.set({ cardId })
+            } catch (error) {
+              console.error('[dsh-task-board] external window refused:', error?.message ?? error)
+              showPopoutError(`${say('pipFailed')}: ${error?.message ?? error}`)
+            }
+          },
+
+          /** Close the external window of `cardId`. */
+          unpinWindow(cardId) {
+            if (runtime.popout.get().cardId !== cardId) return
+            runtime.popout.set({ cardId: null })
+            void closeExternal(cardId)
+          },
+
+          /**
+           * The `−` of an external task window. A window the browser started
+           * from its command line is not script-opened, so `window.close()` may
+           * be refused: the page then drops its Session and says so instead.
+           */
+          leavePopout() {
+            const cardId = runtime.popoutMode
+            actions.collapseWindow(cardId)
+            window.close()
+            setTimeout(() => {
+              if (!window.closed) runtime.popout.set({ leaving: true })
+            }, 300)
           },
 
           collapseWindow(cardId) {
@@ -3585,7 +3899,9 @@ window.__ModuleLoader__.load({
             // Make this the tracked window first, so collapsing it also clears
             // the tracker: one Escape closes exactly one window.
             runtime.activeCardId = cardId
-            actions.collapseWindow(cardId)
+            // In an external task window there is nothing to fall back to: Escape closes the window.
+            if (runtime.popoutMode !== null) actions.leavePopout()
+            else actions.collapseWindow(cardId)
           }), 'dsh-task-board: escape closes the current window')
         })
 
@@ -3639,6 +3955,42 @@ window.__ModuleLoader__.load({
          * Writes stay gated until this succeeds; a failed read must never look
          * like an empty board that is then written back over the real one.
          */
+        /**
+         * An external task window is a separate page: its console reaches no log
+         * the user or a developer can read. It reports its own state to the
+         * Host instead, which writes it where Desktop's diagnostics go.
+         */
+        const report = (stage, detail) => {
+          transport.call('report', { stage, detail }).catch(() => {})
+        }
+        runtime.report = report
+        const probePopout = () => {
+          if (disposed || runtime.popoutMode === null) return
+          const text = (selector) => document.querySelector(selector)?.textContent?.trim().slice(0, 200) ?? null
+          const current = board.getSnapshot()
+          report('probe', {
+            card: runtime.popoutMode,
+            ready: current.ready,
+            storageError: current.storageError,
+            cards: current.cards.length,
+            windows: current.windows.length,
+            flags: runtime.popout.get(),
+            overlay: document.querySelectorAll('.tb-overlay').length,
+            popoutOverlay: document.querySelectorAll('.tb-overlay.is-popout').length,
+            backdrop: document.querySelectorAll('.tb-popout-backdrop').length,
+            tbwin: document.querySelectorAll('.tbwin').length,
+            tbwinRect: (() => {
+              const rect = document.querySelector('.tbwin')?.getBoundingClientRect()
+              return rect === undefined ? null : [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)]
+            })(),
+            conversation: document.querySelectorAll('[data-conversation-content]').length,
+            embedError: text('.tb-embed-error'),
+            popoutNote: text('.tb-popout-note'),
+            viewport: [window.innerWidth, window.innerHeight],
+            bodyText: document.body.innerText.replace(/\s+/g, ' ').slice(0, 240),
+          })
+        }
+
         const hydrateBoard = (attempt) => {
           transport.call('read', {}).then(
             (doc) => {
@@ -3655,6 +4007,24 @@ window.__ModuleLoader__.load({
                 board.set({ ...local, ...restored, ready: true, storageError: null })
               }
               if (pendingWrite) writeNow()
+              // This page is one task's external window: raise that window and nothing else.
+              if (runtime.popoutMode !== null) {
+                const found = board.getSnapshot().cards.some((card) => card.id === runtime.popoutMode)
+                report('hydrated', {
+                  card: runtime.popoutMode,
+                  found,
+                  cards: board.getSnapshot().cards.length,
+                  retained: typeof ctx.get('sessions')?.retain === 'function',
+                  cardState: board.getSnapshot().cards.find((card) => card.id === runtime.popoutMode)?.state ?? null,
+                })
+                if (found) {
+                  // The window itself is opened by the overlay (TaskWindowLayer) on
+                  // the render where the card's Session is in the Session list;
+                  // nothing boot-time can make that list arrive sooner.
+                } else {
+                  runtime.popout.set({ missing: true })
+                }
+              }
               const sessionIds = board.getSnapshot().cards
                 .map((card) => card.sessionId)
                 .filter((id) => typeof id === 'string')
@@ -3676,6 +4046,15 @@ window.__ModuleLoader__.load({
 
         hydrateBoard(0)
 
+        if (runtime.popoutMode !== null) {
+          report('boot', {
+            card: runtime.popoutMode,
+            hash: window.location.hash.slice(0, 90),
+            desktopBridge: popoutBridge() !== null,
+          })
+          for (const delay of [2500, 6000, 12000]) setTimeout(probePopout, delay)
+        }
+
         ctx.effect(() => () => {
           disposed = true
           if (saveTimer !== null) clearTimeout(saveTimer)
@@ -3687,6 +4066,7 @@ window.__ModuleLoader__.load({
             }
           }
           references.clear()
+          if (popoutErrorTimer !== null) clearTimeout(popoutErrorTimer)
           // A newer apply in the same page shares this element; only the last
           // living apply may remove it.
           styleRefs -= 1
