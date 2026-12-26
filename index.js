@@ -14,6 +14,7 @@
 import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import { statSync } from 'node:fs'
 
@@ -538,17 +539,51 @@ function revealerFor(platform) {
   return { command: 'xdg-open', args: [], revealDirectory: true }
 }
 
+/**
+ * Turn the text a file chip exposes into a real filesystem path.
+ *
+ * A Markdown file link hands over its `title` verbatim, and that text is not
+ * always something `explorer.exe` accepts:
+ *   `/D:/work/a.md`      a drive path with a leading slash (the chip's href form)
+ *   `file:///D:/a.md`    a file URL
+ *   `src/a.ts:12`        a line suffix (`:12`, `:12-20`, `:12:5`) or `#L12`
+ * On Windows `path.isAbsolute('/D:/x')` is true, so the path skipped the
+ * base-join and reached Explorer unchanged; Explorer cannot resolve it and
+ * falls back to a default folder — the "wrong window" the board showed.
+ */
+function normalizePathText(raw, platform) {
+  let value = raw.trim().replace(/^@/, '').replace(/^"(.*)"$/, '$1')
+  if (/^file:\/\//i.test(value)) {
+    try {
+      value = fileURLToPath(value)
+    } catch {
+      value = value.replace(/^file:\/\/\/?/i, '')
+    }
+  } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+    // Any other URL (dsh-resource://, http://…) is not a local path.
+    return null
+  }
+  // Drop a line/column suffix; `#L12` is kept out of the path as well.
+  value = value.replace(/#.*$/, '').replace(/:(\d+)(?::\d+|-\d+)?$/, '')
+  if (platform === 'win32') {
+    // `/D:/x` and `\D:\x` → `D:\x`
+    value = value.replace(/^[/\\]+(?=[a-z]:[\\/])/i, '').replace(/\//g, '\\')
+  }
+  return value
+}
+
 function createOpener(ctx) {
   return function openPath(request) {
     const target = typeof request === 'string' ? request : request?.path
     const base = typeof request === 'object' && request !== null ? request.base : undefined
-    if (typeof target !== 'string' || target.trim() === '') {
+    const normalized = typeof target === 'string' ? normalizePathText(target, process.platform) : null
+    if (normalized === null || normalized === '') {
       throw new Error('open: a path is required')
     }
     // A file mention often carries a path relative to the Session directory.
-    const absolute = isAbsolute(target)
-      ? target
-      : (typeof base === 'string' && base !== '' ? join(base, target) : target)
+    const absolute = isAbsolute(normalized)
+      ? normalized
+      : (typeof base === 'string' && base !== '' ? join(base, normalized) : normalized)
     if (!isAbsolute(absolute)) {
       throw new Error(`open: cannot resolve "${target}" without a working directory`)
     }
