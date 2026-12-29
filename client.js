@@ -614,6 +614,19 @@ window.__ModuleLoader__.load({
       return typeof title === 'string' && title.trim() !== '' ? title : undefined
     }
 
+    /**
+     * One Session's header title straight from the Session list row, '' while
+     * it has none. Selected as a primitive on purpose: the list state object
+     * is rebuilt on every control frame of any attached Session, and only a
+     * value comparison lets React leave an untouched window alone.
+     */
+    function listTitle(snapshot, sessionId) {
+      if (sessionId === null) return ''
+      const row = snapshot?.byId?.[sessionId]
+      const title = row?.title ?? row?.projectionValues?.title
+      return typeof title === 'string' && title.trim() !== '' ? title : ''
+    }
+
     const statusOf = (statuses, id) => statuses?.get?.(id) ?? statuses?.[id]
 
     /** `M:SS`, unbounded above (no hour fold — a long turn may run past 60 minutes). */
@@ -2362,9 +2375,9 @@ window.__ModuleLoader__.load({
      * `external` is the window of a page that is itself an external task
      * window: it fills the browser window, and `pinned` is then always true.
      */
-    function TaskWindow({ win, card, summary, t, actions, catalog, busy, children, pinned, external, popout }) {
+    const TaskWindow = React.memo(function TaskWindow({ win, card, liveTitle, cwd, t, actions, catalog, busy, failed, pinned, external, popout, renderSlot, SessionProvider }) {
       const frame = React.useRef(null)
-      const live = card === undefined ? undefined : summaryTitle(summary)
+      const live = card === undefined || liveTitle === '' ? undefined : liveTitle
       const title = live ?? (card === undefined || card.title === '' ? t('untitled') : card.title)
       // The setup picks exist only before the first message creates the Session.
       const draft = win.sessionId === null && card !== undefined && catalog !== undefined
@@ -2406,7 +2419,7 @@ window.__ModuleLoader__.load({
         event.preventDefault()
         event.stopPropagation()
         event.stopImmediatePropagation()
-        actions.openPath(cleaned, card?.workspacePath ?? summary?.cwd)
+        actions.openPath(cleaned, card?.workspacePath ?? (cwd === '' ? undefined : cwd))
       }
 
       const chipClickRef = React.useRef(handleChipClick)
@@ -2582,7 +2595,10 @@ window.__ModuleLoader__.load({
         onPointerDown: (event) => event.stopPropagation(),
         onClick: () => (external ? actions.leavePopout() : actions.collapseWindow(win.cardId)),
       }, '−')),
-      h('div', { className: 'tbwin-body' }, children),
+      h('div', { className: 'tbwin-body' },
+        // A hosted Conversation never reads its card: keep card patches
+        // (outcome, last text) from re-rendering it. The draft does read it.
+        h(WindowBody, { win, card: win.sessionId === null ? card : null, busy, failed, t, actions, renderSlot, SessionProvider })),
       // Handles paint last: the embedded conversation owns the bottom band
       // (its sticky composer) and would otherwise swallow the bottom edge.
       RESIZE_DIRS.map((dir) => h('div', {
@@ -2590,36 +2606,69 @@ window.__ModuleLoader__.load({
         className: `tbwin-h tbwin-h-${dir}`,
         onPointerDown: (event) => startResize(event, dir),
       })))
+    })
+
+    /**
+     * One window's body: the draft input, or the hosted Conversation. Memoised
+     * on its own props, so raising another window, a Session list frame, or a
+     * popout flag does not re-render — and re-run — a Conversation whose own
+     * inputs did not change.
+     */
+    const WindowBody = React.memo(function WindowBody({ win, card, busy, failed, t, actions, renderSlot, SessionProvider }) {
+      if (win.sessionId === null) return h(DraftBody, { card, busy, failed, t, actions })
+      if (typeof SessionProvider !== 'function' || typeof renderSlot !== 'function' || win.reference === null) {
+        return h('div', { className: 'tb-embed-error' }, t('storageUnavailable'))
+      }
+      return h(SessionProvider, { session: win.reference },
+        renderSlot(WINDOW_SLOT, { cardId: win.cardId }))
+    })
+
+    /**
+     * A TaskWindow plus the two live list facts its header needs: the Session's
+     * title and cwd. Each is selected per window as a primitive, so a list
+     * frame that touched neither — any other Session's activity, a projection
+     * refresh — leaves this window, and the Conversation inside it, unrendered.
+     */
+    function LiveTaskWindow({ win, card, sessionId, t, actions, catalog, busy, failed, pinned, external, popout, renderSlot, SessionProvider, useSessions }) {
+      const liveTitle = useSessions(React.useCallback((snapshot) => listTitle(snapshot, sessionId), [sessionId]))
+      const cwd = useSessions(React.useCallback((snapshot) => (
+        sessionId === null ? '' : snapshot?.byId?.[sessionId]?.cwd ?? ''), [sessionId]))
+      return h(TaskWindow, {
+        win, card, liveTitle, cwd, t, actions, catalog, busy, failed, pinned, external, popout, renderSlot, SessionProvider,
+      })
     }
 
     /** Draft body: the input box, and nothing else. Enter sends. */
     function DraftBody({ card, busy, failed, t, actions }) {
       const cardId = card?.id
       const stored = card?.draftPrompt ?? ''
-      const [text, setText] = React.useState(stored)
-      const textRef = React.useRef(text)
+      const textRef = React.useRef(stored)
       const storedRef = React.useRef(stored)
       const sentRef = React.useRef(false)
+      const timerRef = React.useRef(null)
       const area = React.useRef(null)
 
       /**
-       * The draft body is the only controlled input that lives inside the
-       * floating layer. Publishing every keystroke to the board store wakes
-       * every subscriber — including every other open window and the whole
-       * board — so a draft typed beside a few long conversations re-renders
-       * all of them per character. Keep the text local and write it back only
-       * when the user pauses, blurs, or closes the window.
+       * The textarea is uncontrolled: a keystroke touches a ref and nothing
+       * else, so fast typing never queues a React render per character.
+       * Publishing to the board store wakes every subscriber — including every
+       * other open window and the whole board — so the text is written back
+       * only when the user pauses, blurs, or closes the window.
        */
       const persist = React.useCallback((value) => {
+        if (timerRef.current !== null) {
+          clearTimeout(timerRef.current)
+          timerRef.current = null
+        }
         if (cardId === undefined || storedRef.current === value) return
         storedRef.current = value
         actions.setDraft(cardId, value)
       }, [cardId, actions])
 
-      React.useEffect(() => {
-        const timer = setTimeout(() => persist(textRef.current), 800)
-        return () => clearTimeout(timer)
-      }, [text, persist])
+      const typed = React.useCallback(() => {
+        if (timerRef.current !== null) clearTimeout(timerRef.current)
+        timerRef.current = setTimeout(() => persist(textRef.current), 800)
+      }, [persist])
 
       // Closing the window must keep the half-written prompt on the card.
       React.useEffect(() => () => {
@@ -2634,20 +2683,20 @@ window.__ModuleLoader__.load({
         h('textarea', {
           ref: area,
           className: 'tb-draft-input',
-          value: text,
+          defaultValue: stored,
           placeholder: t('draftPlaceholder'),
           spellCheck: false,
           disabled: busy,
           onChange: (event) => {
-            const value = event.target.value
             sentRef.current = false
-            textRef.current = value
-            setText(value)
+            textRef.current = event.target.value
+            typed()
           },
           onBlur: () => persist(textRef.current),
           onKeyDown: (event) => {
             if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
             event.preventDefault()
+            const text = textRef.current
             if (text.trim() === '' || busy) return
             sentRef.current = true
             // The card keeps the prompt if the first send fails; sendDraft
@@ -2712,22 +2761,30 @@ window.__ModuleLoader__.load({
       return React.useSyncExternalStore(board.subscribe, getSnapshot, getSnapshot)
     }
 
-    /** shell.overlay — the floating layer and window lifetime owner. */
-    function TaskWindowLayer(props) {
-      const { board, actions, runtime, renderSlot, SessionProvider, useSessions, useSessionStatus } = props
-      const t = props.t ?? local
-      const state = useBoardWindowSlice(board)
-      const popout = runtime.popout
-      const popoutState = React.useSyncExternalStore(popout.subscribe, popout.get, popout.get)
-      // This page may itself be an external task window, opened for one card.
-      const external = runtime.popoutMode !== null
+    /**
+     * Mirrors live Session facts onto cards. Renders nothing, and is the only
+     * place in the floating layer that reads the whole Session list: that
+     * object is rebuilt on every control frame of any attached Session, and a
+     * subscription to it must not cost a re-render of every open window.
+     */
+    function SessionSync({ actions, useSessions, useSessionStatus }) {
       const sessions = useSessions((snapshot) => snapshot)
       const statuses = useSessionStatus ? useSessionStatus((snapshot) => snapshot) : undefined
-      const askedList = React.useRef(false)
-
       React.useEffect(() => {
         actions.syncFromSessions(sessions, statuses)
       }, [sessions, statuses])
+      return null
+    }
+
+    /**
+     * An external task window's opener and document title: the one page-wide
+     * reader of the whole Session list, on the page that shows a single window.
+     * Renders nothing.
+     */
+    function ExternalOpener({ board, actions, runtime, state, t, useSessions }) {
+      const sessions = useSessions((snapshot) => snapshot)
+      const popoutState = React.useSyncExternalStore(runtime.popout.subscribe, runtime.popout.get, runtime.popout.get)
+      const askedList = React.useRef(false)
 
       /**
        * An external task window opens its one card from here, not at boot.
@@ -2741,7 +2798,7 @@ window.__ModuleLoader__.load({
        * reported, so the window never stays silently empty.
        */
       React.useEffect(() => {
-        if (!external || popoutState.leaving || popoutState.missing) return
+        if (popoutState.leaving || popoutState.missing) return
         // The board document hydrates asynchronously; until it lands every card
         // looks absent. Only judge the card once the document is in.
         if (!state.ready) return
@@ -2770,11 +2827,10 @@ window.__ModuleLoader__.load({
         actions.openCard(cardId)
         const after = board.getSnapshot()
         runtime.report?.('opened', { windowsAfter: after.windows.length, opened: after.windows.some((win) => win.cardId === cardId) })
-      }, [external, popoutState.leaving, popoutState.missing, sessions, state.ready, state.cards, state.windows])
+      }, [popoutState.leaving, popoutState.missing, sessions, state.ready, state.cards, state.windows])
 
       // A Session that never reaches the list: say so instead of an empty window.
       React.useEffect(() => {
-        if (!external) return
         const timer = setTimeout(() => {
           const current = board.getSnapshot()
           const card = current.cards.find((item) => item.id === runtime.popoutMode)
@@ -2790,8 +2846,29 @@ window.__ModuleLoader__.load({
         return () => clearTimeout(timer)
         // Deliberately not re-run on `sessions`: one deadline from mount.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [external])
+      }, [])
 
+      // The external window is found on the desktop by its title: the task, the mark, the card.
+      React.useEffect(() => {
+        const card = state.cards.find((item) => item.id === runtime.popoutMode)
+        const summary = card?.sessionId ? sessions?.byId?.[card.sessionId] : undefined
+        const name = summaryTitle(summary)
+          ?? (card === undefined || card.title === '' ? t('untitled') : card.title)
+        document.title = `${name} · ${POPOUT_MARK} ${runtime.popoutMode}`
+      })
+
+      return null
+    }
+
+    /** shell.overlay — the floating layer and window lifetime owner. */
+    function TaskWindowLayer(props) {
+      const { board, actions, runtime, renderSlot, SessionProvider, useSessions, useSessionStatus } = props
+      const t = props.t ?? local
+      const state = useBoardWindowSlice(board)
+      const popout = runtime.popout
+      const popoutState = React.useSyncExternalStore(popout.subscribe, popout.get, popout.get)
+      // This page may itself be an external task window, opened for one card.
+      const external = runtime.popoutMode !== null
       React.useEffect(() => {
         const onResize = () => actions.clampWindows()
         window.addEventListener('resize', onResize)
@@ -2811,16 +2888,6 @@ window.__ModuleLoader__.load({
         return () => window.removeEventListener('focus', onFocus)
       }, [external, popoutState.cardId])
 
-      // The external window is found on the desktop by its title: the task, the mark, the card.
-      React.useEffect(() => {
-        if (!external) return
-        const card = state.cards.find((item) => item.id === runtime.popoutMode)
-        const summary = card?.sessionId ? sessions?.byId?.[card.sessionId] : undefined
-        const name = summaryTitle(summary)
-          ?? (card === undefined || card.title === '' ? t('untitled') : card.title)
-        document.title = `${name} · ${POPOUT_MARK} ${runtime.popoutMode}`
-      })
-
       const overlay = (children) => h('div', { className: external ? 'tb-overlay is-popout' : 'tb-overlay' }, children)
       if (external && (popoutState.leaving || popoutState.missing)) {
         return overlay([
@@ -2836,38 +2903,29 @@ window.__ModuleLoader__.load({
         // The external page is a whole web client; the backdrop leaves only the task visible.
         external ? h('div', { key: 'backdrop', className: 'tb-popout-backdrop' }) : null,
         popoutState.error ? h('div', { key: 'error', className: 'tb-popout-note', role: 'status' }, popoutState.error.text) : null,
+        // The page-wide readers of the whole Session list render nothing, so
+        // their re-renders never reach a window.
+        h(SessionSync, { key: 'sync', actions, useSessions, useSessionStatus }),
+        external ? h(ExternalOpener, { key: 'external', board, actions, runtime, state, t, useSessions }) : null,
         shown.map((win) => {
           const card = state.cards.find((item) => item.id === win.cardId)
-          const summary = card?.sessionId ? sessions?.byId?.[card.sessionId] : undefined
-          let body
-          if (win.sessionId === null) {
-            body = h(DraftBody, {
-              card,
-              busy: state.sending.includes(win.cardId),
-              failed: state.sendError[win.cardId] ?? null,
-              t,
-              actions,
-            })
-          } else if (typeof SessionProvider !== 'function' || typeof renderSlot !== 'function' || win.reference === null) {
-            body = h('div', { className: 'tb-embed-error' }, t('storageUnavailable'))
-          } else {
-            body = h(SessionProvider, { session: win.reference },
-              renderSlot(WINDOW_SLOT, { cardId: win.cardId }))
-          }
-          const window_ = h(TaskWindow, {
+          return h(LiveTaskWindow, {
             key: win.cardId,
             win,
             card,
-            summary,
+            sessionId: win.sessionId,
             t,
             actions,
             catalog: runtime.setupCatalog,
             busy: state.sending.includes(win.cardId),
+            failed: state.sendError[win.cardId] ?? null,
             pinned: external,
             external,
             popout: popoutState.cardId === win.cardId,
-          }, body)
-          return window_
+            renderSlot,
+            SessionProvider,
+            useSessions,
+          })
         })])
     }
 
