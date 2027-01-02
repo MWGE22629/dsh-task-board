@@ -627,6 +627,56 @@ window.__ModuleLoader__.load({
       return typeof title === 'string' && title.trim() !== '' ? title : ''
     }
 
+    /**
+     * The board's own view of the Session list: one small record per Session
+     * that has a card on the board, carrying exactly what a card shows —
+     * title, running, whether a question waits, the last update — and nothing
+     * else. The list state object is rebuilt on every control frame of any
+     * attached Session (see `listTitle`); a record is reused whenever none of
+     * these facts changed, so comparing records by identity tells an
+     * untouched board from a changed one, and a frame that only moved another
+     * Session's text costs the board nothing.
+     */
+    function sessionFacts(cards, sessions, statuses) {
+      const facts = {}
+      for (const card of cards) {
+        const id = card.sessionId
+        if (id === null || id === undefined || facts[id] !== undefined) continue
+        const row = sessions?.byId?.[id]
+        const scoped = statusOf(statuses, id)
+        // The age label is the only reader of `updatedAt`, and a running or
+        // settling card shows none — so a live Session's ticking timestamp
+        // must not count as a change.
+        const state = displayState(card, row, scoped)
+        facts[id] = {
+          title: listTitle(sessions, id),
+          running: (scoped?.running ?? row?.running) === true,
+          pending: scoped !== null && scoped !== undefined && scoped.pendingInteraction != null,
+          updatedAt: state === 'running' || state === 'settling' ? undefined : row?.updatedAt,
+        }
+      }
+      return facts
+    }
+
+    /** True when two `sessionFacts` results say the same thing about every Session. */
+    function sameFacts(left, right) {
+      const a = Object.keys(left)
+      const b = Object.keys(right)
+      if (a.length !== b.length) return false
+      for (const id of a) {
+        const x = left[id]
+        const y = right[id]
+        if (y === undefined || x.title !== y.title || x.running !== y.running
+          || x.pending !== y.pending || x.updatedAt !== y.updatedAt) return false
+      }
+      return true
+    }
+
+    const EMPTY_FACTS = {}
+    /** Stands in for a status row that waits on the user; only its presence is read. */
+    const PENDING = { pendingInteraction: true }
+    const scopedOf = (fact) => (fact !== undefined && fact.pending ? PENDING : null)
+
     const statusOf = (statuses, id) => statuses?.get?.(id) ?? statuses?.[id]
 
     /** `M:SS`, unbounded above (no hour fold — a long turn may run past 60 minutes). */
@@ -1651,11 +1701,40 @@ window.__ModuleLoader__.load({
       const { board, actions, runtime, useSessions, useWorkspaces, useSessionStatus } = props
       const t = props.t ?? local
       const state = React.useSyncExternalStore(board.subscribe, board.getSnapshot)
-      const sessions = useSessions((snapshot) => snapshot)
       const workspaces = useWorkspaces((snapshot) => snapshot)
-      const statuses = useSessionStatus((snapshot) => snapshot)
-      const latest = React.useRef({ workspaces, sessions })
-      latest.current = { workspaces, sessions }
+
+      /**
+       * The board sits under every floating window, so a draft typed above it
+       * shares this main thread. The Session list and status table are rebuilt
+       * on every control frame of any attached Session; the board selects the
+       * facts its cards show and keeps the previous records when they read the
+       * same, so an unrelated frame re-renders nothing here. The drop and
+       * new-card handlers still need whole rows, so the latest snapshots are
+       * parked in a ref as they pass through the selectors.
+       */
+      const latest = React.useRef({ workspaces, sessions: undefined, statuses: undefined })
+      const factsCache = React.useRef({ cards: null, facts: EMPTY_FACTS })
+      const cards = state.cards
+      const factsOf = React.useCallback(() => {
+        const { sessions, statuses } = latest.current
+        const next = sessionFacts(cards, sessions, statuses)
+        const cached = factsCache.current
+        if (cached.cards === cards && sameFacts(cached.facts, next)) return cached.facts
+        factsCache.current = { cards, facts: next }
+        return next
+      }, [cards])
+      const selectSessions = React.useCallback((snapshot) => {
+        latest.current.sessions = snapshot
+        return factsOf()
+      }, [factsOf])
+      const selectStatuses = React.useCallback((snapshot) => {
+        latest.current.statuses = snapshot
+        return factsOf()
+      }, [factsOf])
+      const facts = useSessions(selectSessions)
+      useSessionStatus(selectStatuses)
+      latest.current.workspaces = workspaces
+      const summaryOf = (card) => (card.sessionId === null ? undefined : facts[card.sessionId])
 
       // One clock for every running card: a plain 1s tick, no Session subscription.
       // The same tick pulls the Host digest for running cards — one batched RPC per
@@ -1697,15 +1776,15 @@ window.__ModuleLoader__.load({
       const moving = new Set()
       for (const card of parked) {
         if (card.sessionId === null) continue
-        const cardState = displayState(card, sessions?.byId?.[card.sessionId], statusOf(statuses, card.sessionId))
+        const summary = summaryOf(card)
+        const cardState = displayState(card, summary, scopedOf(summary))
         if (cardState === 'running') moving.add(card.sessionId)
       }
       runningIds.current = [...moving]
 
       const renderCard = (card) => {
-        const summary = card.sessionId === null ? undefined : sessions?.byId?.[card.sessionId]
-        const scoped = card.sessionId === null ? undefined : statusOf(statuses, card.sessionId)
-        const cardState = displayState(card, summary, scoped)
+        const summary = summaryOf(card)
+        const cardState = displayState(card, summary, scopedOf(summary))
         const since = card.sessionId === null ? undefined : runtime.runningSince.get(card.sessionId)
         return h(TaskCard, {
           key: card.id,
@@ -1754,8 +1833,10 @@ window.__ModuleLoader__.load({
         const pb = pinned.has(b.id) ? 0 : 1
         if (pa !== pb) return pa - pb
         if (pa === 0) return a.slot - b.slot
-        const ra = STATE_RANK[displayState(a, sessions?.byId?.[a.sessionId], statusOf(statuses, a.sessionId))] ?? 9
-        const rb = STATE_RANK[displayState(b, sessions?.byId?.[b.sessionId], statusOf(statuses, b.sessionId))] ?? 9
+        const fa = summaryOf(a)
+        const fb = summaryOf(b)
+        const ra = STATE_RANK[displayState(a, fa, scopedOf(fa))] ?? 9
+        const rb = STATE_RANK[displayState(b, fb, scopedOf(fb))] ?? 9
         return ra - rb || a.slot - b.slot
       })
 
@@ -1804,7 +1885,7 @@ window.__ModuleLoader__.load({
         if (laneDrag !== null) return
         const sessionId = event.dataTransfer.getData('text/plain')
         if (sessionId === '') return
-        if (sessions?.byId?.[sessionId] === undefined) return
+        if (latest.current.sessions?.byId?.[sessionId] === undefined) return
         event.preventDefault()
         event.stopPropagation()
         actions.addSessionCard(sessionId, latest.current)
@@ -1882,7 +1963,8 @@ window.__ModuleLoader__.load({
             runtime,
             workspaces: items.filter((item) => laneIds.includes(item.workspaceId)),
             cards: state.cards,
-            sessions,
+            // Only the title is read, as the fallback for a card without one.
+            sessions: { byId: facts },
           }),
           h('button', {
             type: 'button',
